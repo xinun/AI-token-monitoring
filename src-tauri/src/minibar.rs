@@ -203,6 +203,64 @@ mod platform {
         EndPaint(hwnd,&ps);
     }
 
+    // Render our own pixels without opening a capture overlay or reading the
+    // screen. The same renderer preserves the mini bar's text, icons, and DPI.
+    unsafe fn image_dib(s: &Snapshot, scale: f64) -> Option<Vec<u8>> {
+        let count = s.visible_mini_providers().len();
+        if count == 0 || !scale.is_finite() || scale <= 0.0 { return None; }
+        let width = ((16 + 132 * count) as f64 * scale).round() as i32;
+        let height = (40.0 * scale).round() as i32;
+        if width <= 0 || height <= 0 { return None; }
+        let pixels_len = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        if pixels_len > 8 * 1024 * 1024 { return None; }
+        let dc = CreateCompatibleDC(null_mut());
+        if dc.is_null() { return None; }
+        // Positive height gives a standard bottom-up CF_DIB bitmap.
+        let header = BITMAPINFOHEADER { biSize:std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth:width, biHeight:height, biPlanes:1, biBitCount:32, biCompression:BI_RGB,
+            biSizeImage:pixels_len as u32, ..std::mem::zeroed() };
+        let info = BITMAPINFO { bmiHeader:header, ..std::mem::zeroed() };
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(dc,&info,DIB_RGB_COLORS,&mut bits,null_mut(),0);
+        if bitmap.is_null() || bits.is_null() {
+            if !bitmap.is_null() { DeleteObject(bitmap); }
+            DeleteDC(dc); return None;
+        }
+        let old = SelectObject(dc,bitmap);
+        draw_contents(dc,&RECT { left:0,top:0,right:width,bottom:height },scale,s);
+        GdiFlush();
+        let header_len = std::mem::size_of::<BITMAPINFOHEADER>();
+        let mut dib = Vec::with_capacity(header_len+pixels_len);
+        dib.extend_from_slice(std::slice::from_raw_parts((&header as *const BITMAPINFOHEADER).cast::<u8>(),header_len));
+        dib.extend_from_slice(std::slice::from_raw_parts(bits.cast::<u8>(),pixels_len));
+        for pixel in dib[header_len..].chunks_exact_mut(4) { pixel[3]=255; }
+        SelectObject(dc,old); DeleteObject(bitmap); DeleteDC(dc);
+        Some(dib)
+    }
+
+    unsafe fn copy_image(hwnd: HWND, s: &Snapshot) -> bool {
+        use windows_sys::Win32::System::{DataExchange::{OpenClipboard, EmptyClipboard, SetClipboardData, CloseClipboard},
+            Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE}, Ole::CF_DIB};
+        let Some(dib) = image_dib(s,GetDpiForWindow(hwnd).max(96) as f64/96.0) else { return false };
+        let memory = GlobalAlloc(GMEM_MOVEABLE,dib.len());
+        if memory.is_null() { return false; }
+        let destination = GlobalLock(memory);
+        if destination.is_null() { GlobalFree(memory); return false; }
+        std::ptr::copy_nonoverlapping(dib.as_ptr(),destination.cast::<u8>(),dib.len());
+        GlobalUnlock(memory);
+        let mut opened = false;
+        for attempt in 0..3 {
+            if OpenClipboard(hwnd) != 0 { opened=true; break; }
+            if attempt < 2 { std::thread::sleep(std::time::Duration::from_millis(10)); }
+        }
+        if !opened { GlobalFree(memory); return false; }
+        let copied = EmptyClipboard() != 0 && !SetClipboardData(CF_DIB as u32,memory).is_null();
+        CloseClipboard();
+        // Windows owns successful clipboard data and releases the allocation.
+        if !copied { GlobalFree(memory); }
+        copied
+    }
+
     unsafe extern "system" fn proc(hwnd: HWND,msg: u32,w: WPARAM,l: LPARAM) -> LRESULT {
         if msg == WM_NCCREATE {
             let cs = &*(l as *const CREATESTRUCTW);
@@ -251,15 +309,22 @@ mod platform {
                 let _ = app.run_on_main_thread(move || if updates { runtime::show_updates(&target) } else { runtime::show_dashboard(&target) }); 0
             }
             WM_CONTEXTMENU => {
+                let image_snapshot = data.snapshot.lock().unwrap().clone();
                 let menu = CreatePopupMenu();
                 let locked = data.snapshot.lock().unwrap().as_ref().map_or(true,|s| s.settings.mini_locked);
-                for (id,label) in [(1,"사용량 / 미니바 설정"),(2,if locked { "위치 잠금 해제" } else { "위치 잠금" }),(3,"기본 위치로 이동"),(4,"미니바 숨기기")] {
+                for (id,label) in [(1,"사용량 / 미니바 설정"),(5,"미니바 이미지 복사"),(2,if locked { "위치 잠금 해제" } else { "위치 잠금" }),(3,"기본 위치로 이동"),(4,"미니바 숨기기")] {
                     AppendMenuW(menu,MF_STRING,id,wide(label).as_ptr());
                 }
                 let mut point: POINT = std::mem::zeroed(); GetCursorPos(&mut point);
                 SetForegroundWindow(hwnd);
                 let selected = TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,std::ptr::null());
                 DestroyMenu(menu);
+                if selected == 5 {
+                    if !image_snapshot.as_ref().is_some_and(|s| copy_image(hwnd,s)) {
+                        MessageBoxW(hwnd,wide("미니바 이미지를 복사하지 못했습니다. 잠시 후 다시 시도해 주세요.").as_ptr(),wide("AI Token").as_ptr(),MB_OK|MB_ICONINFORMATION);
+                    }
+                    return 0;
+                }
                 let action = match selected { 1=>"show",2=>"lock",3=>"reset",4=>"hide",_=>"" };
                 let app = data.app.clone(); let target = app.clone();
                 let _ = app.run_on_main_thread(move || runtime::mini_action(&target,action,None)); 0
@@ -287,8 +352,8 @@ mod platform {
             if alert { updates.available_version = Some("99.0.0".into()); updates.status = "error".into(); }
             Snapshot {
                 providers: vec![ProviderState { id:"codex".into(),status:"ready".into(),message:String::new(),
-                    windows:vec![QuotaWindow { label:"5시간".into(),used_percent:0.0,resets_at:None },
-                                 QuotaWindow { label:"주간".into(),used_percent:21.0,resets_at:None }],
+                    windows:vec![QuotaWindow { label:"5시간".into(),used_percent: Some(0.0),resets_at:None },
+                                 QuotaWindow { label:"주간".into(),used_percent: Some(21.0),resets_at:None }],
                     fetched_at:Some(now()),source:"예시".into() }],
                 settings:Settings::default(),refreshing:false,claude_path:String::new(),bridge_command:String::new(),
                 updates,running_providers:vec![],
@@ -322,6 +387,29 @@ mod platform {
             snapshot.settings.mini_providers.push("claude".into());
             snapshot.running_providers.push("claude".into());
             assert_eq!(badge_rect(&snapshot,1.0).unwrap().right,278);
+        }
+
+        #[test]
+        fn copied_image_is_an_opaque_dib_at_each_dpi_and_preserves_bar_visibility() {
+            let mut snapshot=example(true);
+            snapshot.settings.mini_providers=vec!["claude".into()];
+            snapshot.providers[0].id="claude".into();
+            snapshot.providers[0].windows[0].used_percent=None;
+            for scale in [1.0,1.5] {
+                let dib=unsafe { image_dib(&snapshot,scale).unwrap() };
+                let number=|at| u32::from_le_bytes(dib[at..at+4].try_into().unwrap());
+                assert_eq!(number(0),40);
+                assert_eq!(number(4),(148.0*scale).round() as u32);
+                assert_eq!(number(8),(40.0*scale).round() as u32);
+                assert_eq!(dib.len(),40+number(4) as usize*number(8) as usize*4);
+                assert!(dib[40..].chunks_exact(4).all(|pixel| pixel[3]==255));
+                assert!(dib[40..].chunks_exact(4).any(|pixel| pixel[..3] != [0x21,0x24,0x20]));
+                assert!(snapshot.settings.mini_enabled);
+            }
+            snapshot.settings.mini_enabled=false;
+            assert!(unsafe { image_dib(&snapshot,1.0) }.is_none());
+            snapshot.settings.mini_enabled=true;
+            assert!(unsafe { image_dib(&snapshot,100000.0) }.is_none());
         }
 
         #[test]

@@ -8,15 +8,16 @@ pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_def
 #[serde(rename_all = "camelCase")]
 pub struct QuotaWindow {
     pub label: String,
-    pub used_percent: f64,
+    pub used_percent: Option<f64>,
     pub resets_at: Option<u64>,
 }
 
 impl QuotaWindow {
     pub fn remaining(&self, time: u64) -> Option<f64> {
-        if !self.used_percent.is_finite() || !(0.0..=100.0).contains(&self.used_percent) { return None; }
+        let used = self.used_percent?;
+        if !used.is_finite() || !(0.0..=100.0).contains(&used) { return None; }
         if self.resets_at.is_some_and(|reset| reset <= time) { return None; }
-        Some(100.0 - self.used_percent)
+        Some(100.0 - used)
     }
 }
 
@@ -103,13 +104,13 @@ impl Snapshot {
 mod tests {
     use super::*;
     #[test] fn reset_is_unknown_not_full() {
-        let q = QuotaWindow { label: "5시간".into(), used_percent: 72.0, resets_at: Some(100) };
+        let q = QuotaWindow { label: "5시간".into(), used_percent: Some(72.0), resets_at: Some(100) };
         assert_eq!(q.remaining(99), Some(28.0));
         assert_eq!(q.remaining(100), None);
     }
     #[test] fn invalid_percent_is_unknown() {
         for used in [-1.0, 101.0, f64::NAN] {
-            assert_eq!(QuotaWindow { label: "x".into(), used_percent: used, resets_at: None }.remaining(1), None);
+            assert_eq!(QuotaWindow { label: "x".into(), used_percent: Some(used), resets_at: None }.remaining(1), None);
         }
     }
     #[test] fn stale_data_is_not_current() {
@@ -157,7 +158,7 @@ mod mini_tests {
     }
     #[test] fn mini_limits_stay_separate_and_stale_is_unknown() {
         let mut p = ProviderState::empty("codex","ready",""); p.fetched_at=Some(10);
-        p.windows=vec![QuotaWindow { label:"Codex · 5시간".into(),used_percent:30.0,resets_at:Some(100) },QuotaWindow { label:"Codex · 주간".into(),used_percent:90.0,resets_at:Some(2000) }];
+        p.windows=vec![QuotaWindow { label:"Codex · 5시간".into(),used_percent: Some(30.0),resets_at:Some(100) },QuotaWindow { label:"Codex · 주간".into(),used_percent: Some(90.0),resets_at:Some(2000) }];
         assert_eq!(mini_lines(Some(&p),20),vec![("5시간 70%".into(),MiniTone::Normal),("주간 10%".into(),MiniTone::Critical)]);
         assert_eq!(mini_lines(Some(&p),100)[0].0,"5시간 —");
         assert_eq!(mini_lines(Some(&p),100)[0].1,MiniTone::Unknown);
@@ -165,10 +166,10 @@ mod mini_tests {
         assert!(mini_lines(Some(&p),1000).iter().all(|line| line.1 == MiniTone::Unknown));
         p.windows[0].resets_at=None;
         for (remaining,tone) in [(100.0,MiniTone::Normal),(20.1,MiniTone::Normal),(20.0,MiniTone::Low),(10.1,MiniTone::Low),(10.0,MiniTone::Critical),(0.0,MiniTone::Critical)] {
-            p.windows[0].used_percent=100.0-remaining;
+            p.windows[0].used_percent=Some(100.0-remaining);
             assert_eq!(mini_lines(Some(&p),20)[0].1,tone,"remaining {remaining}");
         }
-        p.windows[0].used_percent=f64::NAN;
+        p.windows[0].used_percent=Some(f64::NAN);
         assert_eq!(mini_lines(Some(&p),20)[0].1,MiniTone::Unknown);
     }
     #[test] fn auto_visibility_filters_selected_services_and_respects_manual_off() {

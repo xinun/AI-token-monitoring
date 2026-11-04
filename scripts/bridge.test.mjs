@@ -39,3 +39,21 @@ test('Claude bridge output follows each Windows user AppData folder', { skip: pr
     }
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
+
+test('Claude bridge preserves weekly-only reports and explicit zero usage without inventing a short-window limit', { skip: process.platform !== 'win32' }, () => {
+  const temp = mkdtempSync(join(tmpdir(), 'ai-token-partial-'));
+  try {
+    const output = join(temp, 'quota.json');
+    const script = fileURLToPath(new URL('./claude-statusline.ps1', import.meta.url));
+    for (const rate_limits of [
+      { seven_day: { used_percentage: 40, resets_at: 2000000000 } },
+      { five_hour: { used_percentage: 0, resets_at: 2000000000 } },
+    ]) {
+      const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-OutputPath', output], {
+        input: JSON.stringify({ rate_limits }), encoding: 'utf8', windowsHide: true,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')).rate_limits, rate_limits);
+    }
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});

@@ -8,7 +8,8 @@ test('expired windows become unknown, never automatically 100%', () => {
   assert.match(resetLabel(100, 100), /재조회/);
 });
 test('invalid and missing provider data is not displayed as full quota', () => {
-  for (const usedPercent of [-1, 101, NaN, Infinity]) assert.equal(remaining({ usedPercent, resetsAt: null }, 1), null);
+  for (const usedPercent of [null, undefined, -1, 101, NaN, Infinity]) assert.equal(remaining({ usedPercent, resetsAt: null }, 1), null);
+  assert.equal(remaining({ usedPercent: 0, resetsAt: null }, 1), 100);
   assert.equal(isFresh({ status: 'ready', fetchedAt: null }, 10), false);
   assert.equal(isFresh({ status: 'error', fetchedAt: 10 }, 10), false);
 });

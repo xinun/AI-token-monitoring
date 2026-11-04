@@ -235,6 +235,12 @@ async fn install_update(app: tauri::AppHandle, state: tauri::State<'_, Shared>, 
     if !updates::approved_installer(&update.download_url, &update.version, &expected_version) {
         return Err("업데이트 정보가 변경되었습니다. 버전을 다시 확인하고 설치를 선택해 주세요.".into());
     }
+    // The user approved this version and the update gate is already held. Clear
+    // inactive leftovers from failed attempts before staging another installer.
+    #[cfg(windows)]
+    if let Ok(version) = semver::Version::parse(&expected_version) {
+        cleanup_update_files(app.package_info().name.clone(), version).await;
+    }
     update.timeout = Some(Duration::from_secs(300));
     {
         let mut snapshot = state.snapshot.lock().unwrap();
@@ -354,6 +360,26 @@ pub(crate) fn mini_action(app: &tauri::AppHandle, action: &str, position: Option
     }
 }
 
+#[cfg(windows)]
+async fn cleanup_update_files(app_name: String, version: semver::Version) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        crate::update_cleanup::cleanup(&std::env::temp_dir(), &app_name, &version)
+    }).await;
+}
+
+#[cfg(windows)]
+fn start_update_cleanup(app: &tauri::AppHandle) {
+    let state = app.state::<Shared>().inner().clone();
+    let app_name = app.package_info().name.clone();
+    let version = app.package_info().version.clone();
+    // Ready fires after setup and tray initialization. One blocking pass only;
+    // share the update lock so a new installer cannot be staged during cleanup.
+    tauri::async_runtime::spawn(async move {
+        let _guard = state.update_gate.lock().await;
+        cleanup_update_files(app_name, version).await;
+    });
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -446,7 +472,12 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!()).expect("AI Token 초기화 실패")
-        .run(|_, event| { if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event { api.prevent_exit(); } });
+        .run(|app, event| match event {
+            #[cfg(windows)]
+            tauri::RunEvent::Ready => start_update_cleanup(app),
+            tauri::RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            _ => (),
+        });
 }
 
 #[cfg(test)]
@@ -464,7 +495,7 @@ mod tray_tests {
     #[test] fn tooltip_respects_windows_limit_without_breaking_unicode() {
         let mut s=snapshot(); s.settings.mini_providers=PROVIDERS.iter().map(|id|id.to_string()).collect();
         for p in &mut s.providers { p.status="ready".into(); p.fetched_at=Some(1);
-            p.windows=vec![crate::model::QuotaWindow { label:"긴 이름 🐱".repeat(40), used_percent:30.0, resets_at:None }]; }
+            p.windows=vec![crate::model::QuotaWindow { label:"긴 이름 🐱".repeat(40), used_percent: Some(30.0), resets_at:None }]; }
         let text=tray_tooltip(&s,1); assert!(text.encode_utf16().count()<=127); assert!(!text.contains('�'));
     }
 }

@@ -1,7 +1,7 @@
 import type { ProviderState, QuotaWindow } from './types.ts';
 
 export function remaining(window: QuotaWindow, now: number): number | null {
-  if (!Number.isFinite(window.usedPercent) || window.usedPercent < 0 || window.usedPercent > 100) return null;
+  if (typeof window.usedPercent !== 'number' || !Number.isFinite(window.usedPercent) || window.usedPercent < 0 || window.usedPercent > 100) return null;
   if (window.resetsAt !== null && window.resetsAt <= now) return null;
   return 100 - window.usedPercent;
 }

@@ -1,5 +1,25 @@
 # 변경 사항 / Changelog
 
+## 0.3.5
+
+### 한국어
+
+- Claude Code가 주간 한도만 전달해도 `5시간 —` 줄을 유지하고 대시보드에 한도 미제공 이유 표시. 누락된 값과 실제 사용률 0%를 구분.
+- 미니바 우클릭에 이미지 복사 추가. 캡처 도구 없이 미니바 내용을 이미지로 붙여넣기 가능.
+- Windows 앱이 정상 시작되면 이전 업데이트 설치 임시 파일을 한 번 자동 정리.
+- 설치를 승인하면 다운로드 전에 승인한 버전 이하의 실패·재시도 임시 파일도 정리.
+- AI Token의 정확한 임시 폴더·설치 파일 이름만 대상으로 처리. 실행 중이거나 잠긴 설치 파일은 다음 시작 또는 설치 시 다시 확인.
+- 다른 파일이 섞인 폴더·하위 폴더·정션·심볼릭 링크와 정리 대상보다 새 버전의 설치 파일은 보존. 재귀 삭제와 추가 주기 작업 없음.
+
+### English
+
+- Keeps the `5-hour —` row visible when Claude Code provides only a weekly quota and explains the missing value in the dashboard. Distinguishes missing data from actual zero usage.
+- Adds Copy mini bar image to the context menu so the mini bar can be pasted as an image without opening a capture tool.
+- Automatically cleans up leftover Windows update installers once after the app starts successfully.
+- After installation is approved, also cleans up inactive files from failed or retried installs of the approved version or older before downloading.
+- Only processes AI Token's exact temporary folder and installer names. Running or locked installers are skipped and checked again on the next app launch or installation.
+- Preserves folders containing other files or subfolders, junctions, symbolic links, and installers newer than the cleanup target. Uses no recursive deletion or additional polling.
+
 ## 0.3.4
 
 ### 한국어

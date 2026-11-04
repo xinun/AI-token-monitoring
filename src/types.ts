@@ -1,4 +1,4 @@
-export interface QuotaWindow { label: string; usedPercent: number; resetsAt: number | null }
+export interface QuotaWindow { label: string; usedPercent: number | null; resetsAt: number | null }
 export interface ProviderState {
   id: string; status: string; message: string; windows: QuotaWindow[];
   fetchedAt: number | null; source: string;

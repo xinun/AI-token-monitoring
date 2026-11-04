@@ -7,5 +7,7 @@ mod minibar;
 mod updates;
 mod presence;
 mod startup;
+#[cfg(windows)]
+mod update_cleanup;
 
 fn main() { runtime::run(); }

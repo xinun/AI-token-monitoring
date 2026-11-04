@@ -83,14 +83,14 @@ pub async fn fetch_codex() -> ProviderState {
 
 pub fn parse_claude(value: &Value) -> Vec<QuotaWindow> {
     let Some(limits) = value.get("rate_limits").and_then(Value::as_object) else { return vec![] };
-    // Claude Code may omit either window independently. Keep both labels and
-    // represent an absent percentage as unknown, never as zero percent used.
-    [("five_hour", "5시간"), ("seven_day", "주간")].iter().map(|(key, label)| {
-        let window = limits.get(*key);
-        let used = window.and_then(|w| w.get("used_percentage")).and_then(Value::as_f64)
+    // Absence does not prove an error: verified Ultra accounts have no session
+    // cap. Render only windows actually supplied, without guessing the plan.
+    [("five_hour", "5시간"), ("seven_day", "주간")].iter().filter_map(|(key, label)| {
+        let window = limits.get(*key)?.as_object()?;
+        let used = window.get("used_percentage").and_then(Value::as_f64)
             .filter(|p| p.is_finite() && (0.0..=100.0).contains(p));
-        let resets_at = used.and_then(|_| window?.get("resets_at")?.as_u64());
-        QuotaWindow { label: label.to_string(), used_percent: used, resets_at }
+        let resets_at = used.and_then(|_| window.get("resets_at")?.as_u64());
+        Some(QuotaWindow { label: label.to_string(), used_percent: used, resets_at })
     }).collect()
 }
 
@@ -98,8 +98,8 @@ fn claude_state(windows: Vec<QuotaWindow>, time: u64) -> ProviderState {
     let known = windows.iter().any(|w| w.used_percent.is_some());
     let missing = windows.iter().filter(|w| w.used_percent.is_none()).map(|w| w.label.as_str()).collect::<Vec<_>>();
     let message = if !known { "Claude Code가 한도를 아직 전달하지 않았습니다.".into() }
-        else if !missing.is_empty() { format!("{} 한도 미제공 · Claude Code 응답 후 갱신", missing.join("·")) }
-        else { "Claude Code가 전달한 마지막 한도 · 미사용 중에는 갱신되지 않을 수 있음".into() };
+        else if !missing.is_empty() { format!("{} 값 확인 불가 · Claude Code의 다음 갱신이 필요합니다.", missing.join("·")) }
+        else { "실제 제공된 한도만 표시 · 요금제에 따라 항목이 다릅니다.".into() };
     ProviderState { id: "claude".into(), status: if known { "ready" } else { "unavailable" }.into(), message,
         windows, fetched_at: Some(time), source: "Claude Code statusline".into() }
 }
@@ -129,23 +129,29 @@ mod tests {
         assert_eq!(windows.len(), 2); assert_eq!(windows[0].used_percent, Some(20.0)); assert_eq!(windows[1].used_percent, Some(60.0));
     }
     #[test] fn absent_is_not_zero() {
-        assert!(parse_claude(&json!({"rate_limits":{"five_hour":null}})).iter().all(|w| w.used_percent.is_none()));
+        assert!(parse_claude(&json!({"rate_limits":{"five_hour":null}})).is_empty());
         assert!(parse_codex(&json!({"rateLimits":{"primary":{"resetsAt":1}}})).is_empty());
     }
     #[test] fn claude_context_is_not_subscription_quota() {
         assert!(parse_claude(&json!({"context_window":{"used_percentage":20}})).is_empty());
         let windows = parse_claude(&json!({"rate_limits":{"five_hour":{"used_percentage":25,"resets_at":1000}}}));
-        assert_eq!(windows.len(), 2); assert_eq!(windows[0].used_percent, Some(25.0)); assert_eq!(windows[1].used_percent, None);
+        assert_eq!(windows.len(), 1); assert_eq!(windows[0].used_percent, Some(25.0));
     }
 
-    #[test] fn claude_weekly_only_keeps_the_missing_short_window_visible_and_unknown() {
-        let windows = parse_claude(&json!({"rate_limits":{"seven_day":{"used_percentage":40,"resets_at":2000}}}));
+    #[test] fn claude_weekly_only_does_not_invent_a_five_hour_limit() {
+        let windows = parse_claude(&json!({"rate_limits":{"seven_day":{"used_percentage":24,"resets_at":2000}}}));
         let state = claude_state(windows, 100);
-        assert_eq!(state.status, "ready"); assert!(state.message.contains("5시간 한도 미제공"));
-        assert_eq!(state.windows[0].remaining(100), None);
-        assert_eq!(state.windows[1].remaining(100), Some(60.0));
-        assert_eq!(crate::model::mini_lines(Some(&state),100), vec![("5시간 —".into(),crate::model::MiniTone::Unknown),("주간 60%".into(),crate::model::MiniTone::Normal)]);
-        assert!(serde_json::to_value(&state).unwrap()["windows"][0]["usedPercent"].is_null());
+        assert_eq!(state.status, "ready"); assert_eq!(state.windows.len(),1);
+        assert_eq!(state.windows[0].label,"주간");
+        assert_eq!(state.windows[0].remaining(100), Some(76.0));
+        assert_eq!(crate::model::mini_lines(Some(&state),100), vec![("주간 76%".into(),crate::model::MiniTone::Normal)]);
+        let null_session = parse_claude(&json!({"rate_limits":{"five_hour":null,"seven_day":{"used_percentage":24}}}));
+        assert_eq!(null_session.len(),1); assert_eq!(null_session[0].label,"주간");
+    }
+
+    #[test] fn claude_supplied_session_and_weekly_limits_keep_their_own_values() {
+        let state = claude_state(parse_claude(&json!({"rate_limits":{"five_hour":{"used_percentage":10},"seven_day":{"used_percentage":24}}})),100);
+        assert_eq!(crate::model::mini_lines(Some(&state),100), vec![("5시간 90%".into(),crate::model::MiniTone::Normal),("주간 76%".into(),crate::model::MiniTone::Normal)]);
     }
 
     #[test] fn claude_zero_usage_is_known_while_absent_and_invalid_usage_stay_unknown() {

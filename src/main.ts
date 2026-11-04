@@ -38,7 +38,7 @@ let snapshot: Snapshot = {
 
 function preview(): Snapshot {
   const now = Math.floor(Date.now() / 1000);
-  return { ...snapshot, updates: { ...snapshot.updates, currentVersion: '0.3.5', availableVersion: '0.3.6', releaseNotes: '화면 예시입니다. 실제 배포된 버전이 아닙니다.\n\n- 업데이트 알림 예시\n- 변경 사항을 이곳에서 확인할 수 있습니다.', status: 'available', checkedAt: now, message: '예시 데이터입니다.' }, providers: [
+  return { ...snapshot, updates: { ...snapshot.updates, currentVersion: '0.3.6', availableVersion: '0.3.7', releaseNotes: '화면 예시입니다. 실제 배포된 버전이 아닙니다.\n\n- 업데이트 알림 예시\n- 변경 사항을 이곳에서 확인할 수 있습니다.', status: 'available', checkedAt: now, message: '예시 데이터입니다.' }, providers: [
     { id: 'claude', status: 'ready', message: '예시 데이터입니다.', fetchedAt: now, source: '예시', windows: [{ label: '5시간', usedPercent: 68, resetsAt: now + 8340 }, { label: '주간', usedPercent: 23, resetsAt: now + 235800 }] },
     { id: 'codex', status: 'ready', message: '예시 데이터입니다.', fetchedAt: now, source: '예시', windows: [{ label: 'Codex · 5시간', usedPercent: 26, resetsAt: now + 6600 }, { label: 'Codex · 주간', usedPercent: 81, resetsAt: now + 126000 }] },
     { id: 'antigravity', status: 'unsupported', message: '외부 한도 조회 경로를 검증 중입니다.', windows: [], fetchedAt: null, source: '' },
@@ -57,11 +57,11 @@ function card(provider: ProviderState, now: number): string {
     const usable = fresh && value !== null;
     const tone = !usable ? 'unknown' : value <= 10 ? 'critical' : value <= 20 ? 'low' : 'normal';
     const label = tone === 'critical' ? '부족' : tone === 'low' ? '주의' : '잔여';
-    const notProvided = provider.id === 'claude' && w.usedPercent === null;
+    const unknownClaudeValue = provider.id === 'claude' && w.usedPercent === null;
     const key = esc(`${provider.id}:${index}:${w.label}`);
-    return `<div class="quota ${usable ? '' : 'stale'}" data-quota-key="${key}" data-tone="${tone}"><div class="quota-line"><span>${esc(w.label)}</span><span class="quota-value" title="잔여 한도">${usable ? `<b>${Math.round(value)}<small>%</small></b> <span>${label}</span>` : `<b>—</b> <span>${notProvided ? 'Claude 미제공' : '최신 값 없음'}</span>`}</span></div>
+    return `<div class="quota ${usable ? '' : 'stale'}" data-quota-key="${key}" data-tone="${tone}"><div class="quota-line"><span>${esc(w.label)}</span><span class="quota-value" title="잔여 한도">${usable ? `<b>${Math.round(value)}<small>%</small></b> <span>${label}</span>` : `<b>—</b> <span>${unknownClaudeValue ? '확인 불가' : '최신 값 없음'}</span>`}</span></div>
       <div class="bar" role="${usable ? 'progressbar' : 'presentation'}" ${usable ? `aria-label="${esc(info.name + ' ' + w.label)} 잔여 한도" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}" aria-valuetext="${Math.round(value)}% 잔여${tone === 'normal' ? '' : ' · ' + label}"` : ''}><i data-gauge-key="${key}" data-remaining="${usable ? value : ''}" style="transform:scaleX(${usable ? value / 100 : 0})"></i></div>
-      <div class="reset">${notProvided ? 'Claude Code가 아직 전달하지 않은 한도' : esc(resetLabel(w.resetsAt, now))}${!usable && value !== null ? ` · 마지막 기록 잔여 ${Math.round(value)}%` : ''}</div></div>`;
+      <div class="reset">${unknownClaudeValue ? 'Claude Code의 다음 갱신이 필요합니다.' : esc(resetLabel(w.resetsAt, now))}${!usable && value !== null ? ` · 마지막 기록 잔여 ${Math.round(value)}%` : ''}</div></div>`;
   }).join('');
   return `<article class="provider ${provider.id}" data-provider="${esc(provider.id)}"><div class="provider-heading"><span class="service-mark" aria-hidden="true"><img src="/brands/${provider.id}.png" alt="" width="28" height="28"></span><div><h2>${info.name}</h2><p>${info.subtitle}</p></div><span class="status ${known.length ? 'connected' : ''}"><i></i>${status}</span></div>
     ${bars || `<div class="empty-quota"><span class="empty-value">—<small>잔여 한도</small></span><p>${esc(provider.message)}</p>${provider.id === 'claude' || provider.id === 'codex' ? '<button class="text-button connect" type="button">연결 설정 <span aria-hidden="true">↗</span></button>' : '<span class="pending-note">확인되지 않은 값은 표시하지 않아요</span>'}</div>`}
@@ -201,7 +201,9 @@ function render() {
     <label class="toggle-row"><span><b>위치 잠금</b><small>잠금을 풀고 미니바 왼쪽 손잡이를 끌어 이동</small></span><input type="checkbox" name="miniLocked" ${data.settings.miniLocked ? 'checked' : ''}></label>
     <p class="settings-hint">클릭: 상세 창 · 우클릭: 위치 잠금/초기화/숨기기. 단기·주간 잔여 한도를 별도로 표시합니다. 현재 미니바는 Windows에서 제공됩니다.</p></fieldset>
     <details><summary>Claude Code 연결 방법</summary><p>아래는 <b>이 PC용으로 자동 생성된 명령</b>입니다. 사용자 이름이나 경로를 직접 바꿀 필요가 없습니다. Claude Code 사용자 설정의 <code>statusLine.command</code>에 연결하세요. 기존 상태줄 설정이 있으면 덮어쓰지 말고 함께 실행하도록 구성하세요.</p><textarea readonly aria-label="이 PC용 Claude 상태줄 연결 명령">${esc(data.bridgeCommand || '데스크톱 앱에서 연결 명령을 확인할 수 있습니다.')}</textarea><div class="bridge-actions"><button type="button" id="copy-bridge" class="secondary-button" ${!native ? 'disabled' : ''}>이 PC용 명령 복사</button><button type="button" id="copy-bridge-json" class="secondary-button" ${!native ? 'disabled' : ''}>설정 JSON 복사</button><span id="copy-feedback" role="status"></span></div><p>다른 PC에서는 그 PC의 AI Token에서 명령을 복사하세요. 기존 JSON 설정에는 <code>statusLine</code> 항목만 병합하세요.</p><p>한 번 작업하면 한도가 전달됩니다. 앱은 대화 내용과 인증 정보를 읽지 않습니다. Claude Code가 쉬는 동안에는 마지막 기록만 유지됩니다.</p><p class="path">${esc(data.claudePath)}</p></details>
-    <p class="settings-hint">Antigravity·Grok는 조회 경로 검증 후 연결을 제공할 예정입니다. 구독 잔여 한도와 대화의 컨텍스트 사용률은 다릅니다.</p><p class="notice" role="status">${esc(notice)}</p><div class="dialog-actions"><button id="cancel" type="button" class="secondary-button">취소</button><button id="save-settings" type="submit" class="primary-button" ${!native || saving ? 'disabled' : ''}>${saving ? '저장 중…' : '설정 저장'}</button></div></form></dialog><div class="scrim"></div>` : ''}
+    <p class="settings-hint">Claude는 요금제에 따라 5시간 한도가 없을 수 있으며 전달된 항목만 표시합니다. Fable 전용 주간 한도는 현재 미연동입니다. Antigravity·Grok는 조회 경로를 검증 중입니다.</p>
+    <section class="support-section" aria-labelledby="support-title"><h3 id="support-title">문의 사항</h3><p>오류 제보와 문의는 GitHub Issues에 남겨 주세요.</p><a id="support-link" class="text-button" href="https://github.com/xinun/AI-token-monitoring/issues" target="_blank" rel="noopener noreferrer">GitHub에 문의하기 <span aria-hidden="true">↗</span></a><p class="support-url">github.com/xinun/AI-token-monitoring/issues</p><span id="support-feedback" role="status" aria-live="polite"></span></section>
+    <p class="notice" role="status">${esc(notice)}</p><div class="dialog-actions"><button id="cancel" type="button" class="secondary-button">취소</button><button id="save-settings" type="submit" class="primary-button" ${!native || saving ? 'disabled' : ''}>${saving ? '저장 중…' : '설정 저장'}</button></div></form></dialog><div class="scrim"></div>` : ''}
     ${updatesOpen ? updateDialog(data.updates) : ''}
   </main>`;
   document.querySelector('#settings')?.addEventListener('click', openSettings);
@@ -217,6 +219,15 @@ function render() {
   document.querySelector('#copy-bridge')?.addEventListener('click', () => void copyBridge(false));
   document.querySelector('#copy-bridge-json')?.addEventListener('click', () => void copyBridge(true));
   document.querySelector('#check-running-apps')?.addEventListener('click', () => void checkRunningApps());
+  document.querySelector('#support-link')?.addEventListener('click', event => {
+    if (!native) return;
+    event.preventDefault();
+    const feedback = document.querySelector<HTMLElement>('#support-feedback');
+    if (feedback) feedback.textContent = '';
+    void invoke('open_support_page').catch(error => {
+      if (feedback?.isConnected) feedback.textContent = typeof error === 'string' ? error : 'GitHub 문의 페이지를 열지 못했습니다. 아래 주소를 브라우저에서 열어 주세요.';
+    });
+  });
   document.querySelector('#settings-form')?.addEventListener('change', updateDetectionStatus);
   document.querySelector('#demo')?.addEventListener('click', () => { demo = !demo; render(); });
   document.querySelector('#close')?.addEventListener('click', () => void getCurrentWindow().close());
@@ -344,7 +355,7 @@ document.addEventListener('keydown', event => {
     else if (updatesOpen) { event.preventDefault(); dismissUpdates(); }
   }
   if (event.key === 'Tab' && (settingsOpen || updatesOpen)) {
-    const elements = [...document.querySelectorAll<HTMLElement>('dialog button:not([disabled]), dialog input:not([disabled]), dialog select:not([disabled]), dialog summary, dialog textarea:not([disabled])')].filter(element => element.getClientRects().length > 0);
+    const elements = [...document.querySelectorAll<HTMLElement>('dialog button:not([disabled]), dialog input:not([disabled]), dialog select:not([disabled]), dialog summary, dialog textarea:not([disabled]), dialog a[href]')].filter(element => element.getClientRects().length > 0);
     const first = elements[0], last = elements.at(-1);
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }

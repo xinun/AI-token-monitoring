@@ -176,7 +176,8 @@ mod platform {
                     MiniTone::Critical => 0x009b9bff,
                 });
                 let text_right = if badge.is_some() && index+1 == displayed.len() { 104 } else { 128 };
-                let mut r = RECT { left:left+px(32),top:px(2+row as i32*18),right:left+px(text_right),bottom:px(20+row as i32*18) };
+                let top = if lines.len() == 1 { 11 } else { 2+row as i32*18 };
+                let mut r = RECT { left:left+px(32),top:px(top),right:left+px(text_right),bottom:px(top+18) };
                 DrawTextW(dc,wide(text).as_ptr(),-1,&mut r,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
             }
         }
@@ -394,7 +395,7 @@ mod platform {
             let mut snapshot=example(true);
             snapshot.settings.mini_providers=vec!["claude".into()];
             snapshot.providers[0].id="claude".into();
-            snapshot.providers[0].windows[0].used_percent=None;
+            snapshot.providers[0].windows.remove(0);
             for scale in [1.0,1.5] {
                 let dib=unsafe { image_dib(&snapshot,scale).unwrap() };
                 let number=|at| u32::from_le_bytes(dib[at..at+4].try_into().unwrap());

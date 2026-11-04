@@ -10,7 +10,7 @@
 <img width="257" height="64" alt="image" src="https://github.com/user-attachments/assets/9ae74a0a-e549-4c79-915c-230072acf08f" />
 <img width="765" height="760" alt="image" src="https://github.com/user-attachments/assets/1cbeabf5-367f-4c0d-a706-0db66853fb04" />
 
-# Beta 0.3.5
+# Beta 0.3.6
 ## 현재 기능 구성 Claude,OpenAI
 ### 1. 메뉴 축소화 가능(윈도우 기준 우측하단 시계,날씨 정보 왼쪽에 볼 수 있도록 미니바 기능)
 ### 2. 설정에서 조회 간격 조절 가능
@@ -102,9 +102,9 @@ Windows x64 설치 파일과 포터블 ZIP을 `release/<버전>/`에 준비한�
 ```text
 release/
   0.3.0/
-  0.3.5/
-    AI-Token-0.3.5-windows-x64.zip
-    AI-Token-0.3.5-windows-x64-setup.exe
+  0.3.6/
+    AI-Token-0.3.6-windows-x64.zip
+    AI-Token-0.3.6-windows-x64-setup.exe
     latest.json
 ```
 
@@ -129,13 +129,13 @@ npm run release:draft
 
 ## 앱 업데이트
 
-자동 업데이트를 쓰려면 `AI-Token-0.3.5-windows-x64-setup.exe`로 설치한다. 0.1.0은 업데이트 기능이 없으므로 처음 한 번은 직접 설치한다. 같은 앱 식별자와 앱 데이터 경로를 유지하므로 기존 연결 설정과 미니바 위치를 사용한다.
+자동 업데이트를 쓰려면 `AI-Token-0.3.6-windows-x64-setup.exe`로 설치한다. 0.1.0은 업데이트 기능이 없으므로 처음 한 번은 직접 설치한다. 같은 앱 식별자와 앱 데이터 경로를 유지하므로 기존 연결 설정과 미니바 위치를 사용한다.
 
 앱 시작 시와 6시간 간격으로 작은 버전 안내 파일을 읽는다. 종 아이콘에서 수동 확인할 수 있고, 수동 확인은 1분 간격이다. 새 버전이 있으면 배지가 나타난다. 알림 창의 **릴리즈 페이지 보기**로 브라우저에서 변경 사항을 확인하고 직접 다운로드할 수 있다. 확인된 새 버전이 없을 때는 최신 릴리즈 페이지를 연다. 페이지를 여는 동작은 앱 내 설치를 시작하지 않는다.
 
 앱에서 설치하려면 **업데이트 설치 → 승인하고 설치**를 누른다. 승인하기 전에는 설치 파일을 다운로드하지 않는다. 승인한 버전과 파일의 서명을 검증한 후 설치 프로그램을 실행하고, Windows 설치 프로그램이 앱을 다시 실행한다. 확인 도중 버전 정보가 바뀌면 다시 승인을 받는다. 실패 시 알림에서 재시도할 수 있다. 자동 확인은 설정에서 끌 수 있다.
 
-GitHub 자동 업데이트 채널은 **정식 릴리즈**를 확인한다. `v0.3.5`처럼 버전 태그를 지정하고 `Release label: None`, 최신 릴리즈로 게시한다. `Pre-release`나 초안은 이 채널에서 제외된다. 태그, `latest.json`의 버전과 다운로드 파일 이름을 빌드 버전과 맞춘다. 이후 버전도 설치 파일과 JSON을 함께 올린다. 업데이트 파일을 준비하기 전에는 최신 버전이라고 표시하지 않는다.
+GitHub 자동 업데이트 채널은 **정식 릴리즈**를 확인한다. `v0.3.6`처럼 버전 태그를 지정하고 `Release label: None`, 최신 릴리즈로 게시한다. `Pre-release`나 초안은 이 채널에서 제외된다. 태그, `latest.json`의 버전과 다운로드 파일 이름을 빌드 버전과 맞춘다. 이후 버전도 설치 파일과 JSON을 함께 올린다. 업데이트 파일을 준비하기 전에는 최신 버전이라고 표시하지 않는다.
 
 빌드 검증은 `npm test`, `cargo test --manifest-path src-tauri/Cargo.toml`로 수행한다. 설치 파일을 만든 뒤 `cargo test --release --manifest-path src-tauri/Cargo.toml --test updater_artifact -- --ignored --test-threads=1`로 정상 서명, 변조 파일, 버전 바꿔치기 거부를 검증한다. 이 검증은 설치 프로그램을 실행하지 않는다.
 
@@ -156,7 +156,7 @@ GitHub 자동 업데이트 채널은 **정식 릴리즈**를 확인한다. `v0.3
 
 상태줄 실행 시 `rate_limits.five_hour`와 `rate_limits.seven_day` 및 수집 시각만 전달 파일에 저장한다. 대화·인증 정보·컨텍스트 사용률은 저장하지 않는다. Claude Code가 실행되지 않거나 한도 필드가 제공되지 않으면 현재 한도를 보장할 수 없다.
 
-Claude Code는 5시간·주간 한도를 각각 생략할 수 있다. 주간만 전달되면 미니바에도 `5시간 —`와 주간 수치를 함께 표시하고, 대시보드에는 미제공 이유를 안내한다. 누락된 값을 0% 사용이나 100% 잔여로 추정하지 않는다. 일반 Claude 데스크톱 채팅의 한도를 직접 조회하지 않으며 Claude Code의 다음 응답에서 전달되는 값을 사용한다. [공식 상태줄 문서](https://code.claude.com/docs/en/statusline#available-data).
+Claude Code가 실제 전달한 한도 항목만 표시한다. 검증된 Ultra 계정은 5시간 제한이 없으므로 주간만 전달되면 주간만 표시하고, 5시간·주간이 모두 제공되면 각각 표시한다. 누락만으로 요금제나 오류를 추정하지 않는다. 제공된 항목의 수치가 잘못된 경우에만 확인 불가로 표시하며 0% 사용과 구분한다. Fable 전용 주간 한도는 현재 상태줄 연결에서 미연동이며 전체 주간 수치로 추정하지 않는다. 일반 Claude 데스크톱 채팅의 한도를 직접 조회하지 않으며 Claude Code가 전달하는 다음 값을 사용한다. [Ultra 공식 안내](https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan), [공식 상태줄 문서](https://code.claude.com/docs/en/statusline#available-data).
 
 캡처 도구를 띄울 때 미니바가 가려지면 **미니바 우클릭 → 미니바 이미지 복사** 후 채팅창에 붙여넣을 수 있다. 미니바 자체의 현재 표시 내용만 이미지로 만들며 파일을 저장하지 않는다.
 
@@ -183,3 +183,5 @@ PLAN.md                 기능 계획
 - https://v2.tauri.app/start/prerequisites/
 
 macOS는 공통 조회 로직을 재사용하되 Mac에서 빌드·검증하고 Claude 전달 스크립트를 추가해야 한다.
+
+설정의 **문의 사항 → GitHub에 문의하기**에서 https://github.com/xinun/AI-token-monitoring/issues 로 오류나 문의를 남길 수 있다.

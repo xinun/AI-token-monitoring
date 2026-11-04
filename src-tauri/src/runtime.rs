@@ -228,6 +228,12 @@ async fn open_release_page(app: tauri::AppHandle, state: tauri::State<'_, Shared
 }
 
 #[tauri::command]
+fn open_support_page(app: tauri::AppHandle) -> Result<(), String> {
+    app.opener().open_url("https://github.com/xinun/AI-token-monitoring/issues", None::<&str>)
+        .map_err(|_| "GitHub 문의 페이지를 열지 못했습니다. 아래 주소를 브라우저에서 열어 주세요.".into())
+}
+
+#[tauri::command]
 async fn install_update(app: tauri::AppHandle, state: tauri::State<'_, Shared>, expected_version: String) -> Result<(), String> {
     let state = state.inner().clone();
     let Ok(_guard) = state.update_gate.try_lock() else { return Err("업데이트 작업이 진행 중입니다.".into()); };
@@ -387,7 +393,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
-        .invoke_handler(tauri::generate_handler![get_snapshot, refresh_now, save_settings, check_for_updates, open_release_page, install_update, take_update_request, check_running_apps])
+        .invoke_handler(tauri::generate_handler![get_snapshot, refresh_now, save_settings, check_for_updates, open_release_page, open_support_page, install_update, take_update_request, check_running_apps])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let mut settings: Settings = std::fs::read(data_dir.join("settings.json")).ok()

@@ -1,5 +1,23 @@
 # 변경 사항 / Changelog
 
+## 0.3.6
+
+### 한국어
+
+- Claude Code가 실제 전달한 한도만 표시하도록 수정. Ultra 계정에서 주간만 제공되면 불필요한 5시간 줄을 표시하지 않음.
+- 5시간 한도가 제공되는 계정은 단기·주간을 각각 표시하고, 실제 사용률 0%와 확인 불가 값을 구분.
+- Fable 전용 주간 한도는 현재 미연동임을 설정에 안내하며 전체 주간 수치로 추정하지 않음.
+- 설정에 문의 사항과 GitHub Issues 링크 추가. 기본 브라우저에서 프로젝트 문의 페이지 열기.
+- 한도 항목이 하나인 미니바는 글자를 세로 가운데 정렬하며 기존 창 크기 유지.
+
+### English
+
+- Displays only quota windows actually provided by Claude Code. Removes the unnecessary five-hour row when an Ultra account provides only weekly usage.
+- Keeps session and weekly limits separate when both are supplied, and distinguishes actual zero usage from unavailable values.
+- Explains in Settings that Fable-specific weekly limits are not currently connected and are not inferred from aggregate weekly usage.
+- Adds an Inquiries section in Settings linking to the project's GitHub Issues page in the default browser.
+- Centers the text vertically when the mini bar has a single quota row while preserving its dimensions.
+
 ## 0.3.5
 
 ### 한국어

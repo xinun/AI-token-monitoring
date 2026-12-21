@@ -1,5 +1,21 @@
 # 변경 사항 / Changelog
 
+## 0.4.0
+
+### 한국어
+
+- 대시보드의 사용량과 비용에서 연결된 Codex·Claude Code의 최근 7일·30일 토큰, 관측된 한도 도달 횟수, API 환산액을 확인할 수 있습니다.
+- 설정에서 로컬 사용량 집계 보관을 끄거나 1~365일로 지정할 수 있습니다. 만료된 앱 집계는 자동으로 삭제됩니다.
+- 현재 구독료와 추가 사용료를 상위·하위 요금제의 월 정액과 비교할 수 있습니다.
+- 업데이트 후 처음 대시보드를 열면 적용된 변경 사항을 보여 줍니다. 앱 업데이트 메뉴에서 지난 버전 내역도 다시 볼 수 있습니다.
+
+### English
+
+- View 7-day and 30-day token totals, observed quota hits, and estimated API-equivalent costs for connected Codex and Claude Code sessions.
+- Set local usage retention to off or 1–365 days. Expired app records are deleted automatically.
+- Compare the current subscription and extra charges with alternative plans' monthly fees.
+- See installed release notes the first time you open the dashboard after upgrading. Revisit previous versions in the app updates menu.
+
 ## 0.3.6
 
 ### 한국어

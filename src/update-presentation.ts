@@ -38,6 +38,17 @@ export function releaseNotesHtml(notes: string | null): string {
   return escapeHtml(notes?.trim() ? notes.slice(0, 4000) : '등록된 변경 사항이 없습니다.');
 }
 
+export function installedReleaseNotes(changelog: string): Array<{ version: string; notes: string[] }> {
+  return changelog.split(/^## /m).slice(1).flatMap(section => {
+    const [header, ...lines] = section.split(/\r?\n/);
+    const version = header.trim();
+    if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) return [];
+    const korean = lines.join('\n').split(/^### 한국어\s*$/m)[1]?.split(/^### /m)[0] ?? '';
+    const notes = korean.split('\n').filter(line => line.startsWith('- ')).map(line => line.slice(2).trim());
+    return notes.length ? [{ version, notes }] : [];
+  });
+}
+
 // Only updater changes affect an open update dialog. Quota refreshes can occur
 // independently and must not interrupt keyboard navigation or reading notes.
 export function updateViewKey(update: UpdateState): string {

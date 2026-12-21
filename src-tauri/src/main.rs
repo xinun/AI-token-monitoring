@@ -5,6 +5,7 @@ mod providers;
 mod runtime;
 mod minibar;
 mod updates;
+mod usage;
 mod presence;
 mod startup;
 #[cfg(windows)]

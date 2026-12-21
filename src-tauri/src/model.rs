@@ -59,14 +59,16 @@ pub struct Settings {
     pub mini_y: Option<i32>,
     pub update_check_enabled: bool,
     pub launch_at_login: bool,
+    pub usage_retention_days: u16,
 }
 
 impl Default for Settings {
-    fn default() -> Self { Self { codex_enabled: true, claude_enabled: false, refresh_minutes: 5, mini_enabled: true, mini_only_when_running: false, mini_providers: vec!["codex".into()], mini_locked: true, mini_x: None, mini_y: None, update_check_enabled: true, launch_at_login: false } }
+    fn default() -> Self { Self { codex_enabled: true, claude_enabled: false, refresh_minutes: 5, mini_enabled: true, mini_only_when_running: false, mini_providers: vec!["codex".into()], mini_locked: true, mini_x: None, mini_y: None, update_check_enabled: true, launch_at_login: false, usage_retention_days: 0 } }
 }
 
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
+        if self.usage_retention_days > 365 { return Err("사용량 보관 기간은 1~365일 또는 저장 안 함을 선택하세요.".into()); }
         if ![5, 10, 15].contains(&self.refresh_minutes) { return Err("갱신 주기는 5, 10, 15분 중 선택하세요.".into()); }
         if self.mini_providers.len() > 4 || self.mini_providers.iter().any(|id| !PROVIDERS.contains(&id.as_str())) { return Err("미니바 표시 항목이 올바르지 않습니다.".into()); }
         let mut seen = std::collections::HashSet::new();

@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadProgress, hasUpdate, releaseNotesHtml, updateBusy, updateStatusText } from '../src/update-presentation.ts';
+import { readFileSync } from 'node:fs';
+import { downloadProgress, hasUpdate, installedReleaseNotes, releaseNotesHtml, updateBusy, updateStatusText } from '../src/update-presentation.ts';
 
 const idle = { currentVersion: '0.2.0', availableVersion: null, releaseNotes: null, status: 'idle', checking: false, checkedAt: null, message: '', downloadedBytes: 0, totalBytes: null };
+
+test('the installed version and previous releases have bundled Korean notes', () => {
+  const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const releases = installedReleaseNotes(changelog);
+  assert.equal(releases[0].version, version);
+  assert.ok(releases.length > 1);
+  assert.ok(releases.every(release => release.notes.every(note => /[가-힣]/.test(note))));
+});
 
 test('update badge is retained for retry after failed download and absent for current version', () => {
   assert.equal(hasUpdate(idle), false);

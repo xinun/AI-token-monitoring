@@ -1,4 +1,4 @@
-use crate::{model::{now, ProviderState, Settings, Snapshot, PROVIDERS}, presence, providers, startup, updates};
+use crate::{model::{now, ProviderState, Settings, Snapshot, PROVIDERS}, presence, providers, startup, updates, usage::{ScanMode, UsageCollector, UsageReport}};
 use tauri_plugin_updater::UpdaterExt;
 use tauri_plugin_opener::OpenerExt;
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ struct Inner {
     last_update_attempt: AtomicU64,
     settings_gate: Mutex<()>,
     updates_requested: AtomicBool,
+    usage: Mutex<UsageCollector>,
 }
 type Shared = Arc<Inner>;
 
@@ -60,6 +61,50 @@ pub(crate) fn show_updates(app: &tauri::AppHandle) {
 #[tauri::command]
 fn take_update_request(state: tauri::State<'_, Shared>) -> bool {
     state.updates_requested.swap(false, Ordering::AcqRel)
+}
+
+const SEEN_RELEASE: &str = "seen-release-notes.txt";
+const PENDING_RELEASE: &str = "pending-release-notes.txt";
+
+fn marker_matches(path: &std::path::Path, version: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|seen| seen.trim() == version)
+}
+
+#[tauri::command]
+fn has_new_release_notes(app: tauri::AppHandle, state: tauri::State<'_, Shared>) -> bool {
+    !marker_matches(&state.data_dir.join(SEEN_RELEASE), &app.package_info().version.to_string())
+}
+
+#[tauri::command]
+fn mark_release_notes_seen(app: tauri::AppHandle, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let _guard = state.settings_gate.lock().unwrap();
+    let version = app.package_info().version.to_string();
+    let pending = state.data_dir.join("seen-release-notes.pending.txt");
+    std::fs::write(&pending, &version).and_then(|()| std::fs::rename(&pending, state.data_dir.join(SEEN_RELEASE)))
+        .map_err(|_| "업데이트 내역 확인 상태를 저장하지 못했습니다.")?;
+    let auto_open = state.data_dir.join(PENDING_RELEASE);
+    if marker_matches(&auto_open, &version) { let _ = std::fs::remove_file(auto_open); }
+    Ok(())
+}
+
+async fn update_usage(state: Shared, mode: ScanMode) -> Result<Option<UsageReport>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut usage = state.usage.lock().unwrap();
+        let (settings, providers) = {
+            let snapshot = state.snapshot.lock().unwrap();
+            (snapshot.settings.clone(), snapshot.providers.clone())
+        };
+        let time = now();
+        usage.update(&state.data_dir, &settings, &providers, time, mode)
+            .map_err(|_| "로컬 사용량 기록을 읽거나 저장하지 못했습니다.")?;
+        Ok(matches!(mode, ScanMode::Refresh).then(|| usage.report(settings.usage_retention_days, time)))
+    }).await.map_err(|_| "사용량 집계 작업을 완료하지 못했습니다.")?
+}
+
+#[tauri::command]
+async fn get_usage_report(state: tauri::State<'_, Shared>) -> Result<UsageReport, String> {
+    update_usage(state.inner().clone(), ScanMode::Refresh).await?
+        .ok_or_else(|| "사용량 기록을 집계하지 못했습니다.".into())
 }
 
 fn tray_tooltip(snapshot: &Snapshot, time: u64) -> String {
@@ -279,6 +324,7 @@ async fn install_update(app: tauri::AppHandle, state: tauri::State<'_, Shared>, 
         }
     };
     // download() only returns after verifying the key AND signed version.
+    let _ = std::fs::write(state.data_dir.join(PENDING_RELEASE), &expected_version);
     {
         let mut snapshot = state.snapshot.lock().unwrap();
         snapshot.updates.status = "installing".into();
@@ -296,6 +342,7 @@ async fn install_update(app: tauri::AppHandle, state: tauri::State<'_, Shared>, 
             Ok(())
         }
         _ => {
+            let _ = std::fs::remove_file(state.data_dir.join(PENDING_RELEASE));
             let message = "업데이트 설치를 시작하지 못했습니다. 다시 시도해 주세요.";
             update_failure(&app, &state, message);
             Err(message.into())
@@ -314,6 +361,7 @@ async fn refresh_now(app: tauri::AppHandle, state: tauri::State<'_, Shared>) -> 
 async fn save_settings(app: tauri::AppHandle, state: tauri::State<'_, Shared>, settings: Settings) -> Result<(), String> {
     settings.validate()?;
     let refresh_connections;
+    let update_retention;
     {
         let _guard = state.settings_gate.lock().unwrap();
         let previous = startup::registration()?;
@@ -333,10 +381,14 @@ async fn save_settings(app: tauri::AppHandle, state: tauri::State<'_, Shared>, s
         result?;
         let mut snapshot = state.snapshot.lock().unwrap();
         refresh_connections = snapshot.settings.codex_enabled != settings.codex_enabled || snapshot.settings.claude_enabled != settings.claude_enabled;
+        update_retention = snapshot.settings.usage_retention_days != settings.usage_retention_days;
         snapshot.settings = settings;
     }
     refresh_running_providers(state.inner());
     publish(&app, state.inner());
+    if update_retention {
+        update_usage(state.inner().clone(), ScanMode::Skip).await.map_err(|_| "설정을 저장했습니다. 사용량 파일 정리는 실패했으며 백그라운드에서 다시 시도합니다.")?;
+    }
     if !refresh_connections { return Ok(()); }
     // Serialize behind any in-flight request before fetching the new configuration.
     { let _guard = state.gate.lock().await; }
@@ -393,7 +445,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
-        .invoke_handler(tauri::generate_handler![get_snapshot, refresh_now, save_settings, check_for_updates, open_release_page, open_support_page, install_update, take_update_request, check_running_apps])
+        .invoke_handler(tauri::generate_handler![get_snapshot, refresh_now, save_settings, check_for_updates, open_release_page, open_support_page, install_update, take_update_request, check_running_apps, get_usage_report, has_new_release_notes, mark_release_notes_seen])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let mut settings: Settings = std::fs::read(data_dir.join("settings.json")).ok()
@@ -402,6 +454,10 @@ pub fn run() {
             let running_providers = if settings.mini_enabled && settings.mini_only_when_running { presence::read_running().unwrap_or_default() } else { vec![] };
             // Embed the bridge so moving the EXE never depends on a developer checkout.
             let bridge = data_dir.join("claude-statusline.ps1");
+            let version = app.package_info().version.to_string();
+            let first_upgrade = version == "0.4.0" && bridge.is_file() && !data_dir.join(SEEN_RELEASE).exists();
+            let show_release = (first_upgrade || marker_matches(&data_dir.join(PENDING_RELEASE), &version))
+                && !marker_matches(&data_dir.join(SEEN_RELEASE), &version);
             let bridge_bytes = include_bytes!("../../scripts/claude-statusline.ps1");
             std::fs::create_dir_all(&data_dir)?;
             if std::fs::read(&bridge).ok().as_deref() != Some(bridge_bytes.as_slice()) {
@@ -420,6 +476,7 @@ pub fn run() {
                 }), gate: tokio::sync::Mutex::new(()), data_dir, last_attempt: AtomicU64::new(0), failures: AtomicU64::new(0), mini: crate::minibar::MiniBar::new(app.handle().clone()),
                 update_gate: tokio::sync::Mutex::new(()), pending_update: Mutex::new(None), last_update_attempt: AtomicU64::new(0),
                 settings_gate: Mutex::new(()), updates_requested: AtomicBool::new(false),
+                usage: Mutex::new(UsageCollector::default()),
             });
             app.manage(state.clone());
             {
@@ -445,6 +502,15 @@ pub fn run() {
                 loop {
                     interval.tick().await;
                     if refresh_running_providers(&presence_state) { publish(&presence_handle, &presence_state); }
+                }
+            });
+            let usage_state = state.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(30));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    interval.tick().await;
+                    let _ = update_usage(usage_state.clone(), ScanMode::Periodic).await;
                 }
             });
             tauri::async_runtime::spawn(async move {
@@ -473,8 +539,10 @@ pub fn run() {
                     } else { publish(&handle, &state); }
                 }
             });
-            // Tray-only by default. --show is useful for first-run verification.
-            if std::env::args().any(|arg| arg == "--show") { show_dashboard(app.handle()); }
+            let args: Vec<_> = std::env::args().collect();
+            if args.iter().any(|arg| arg == "--show") || (show_release && !args.iter().any(|arg| arg == "--autostart")) {
+                show_dashboard(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!()).expect("AI Token 초기화 실패")

@@ -10,9 +10,14 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(super) struct Fingerprint {
+    signature: (u64, SystemTime),
+    partial: bool,
+}
+
 pub(super) struct Scan<'a> {
     pub ledger: &'a mut Ledger,
-    pub fingerprints: &'a mut HashMap<PathBuf, (u64, SystemTime)>,
+    pub fingerprints: &'a mut HashMap<PathBuf, Fingerprint>,
     pub unreadable: &'a mut BTreeSet<PathBuf>,
     pub file_cutoff: u64,
     pub oldest: i32,
@@ -117,16 +122,26 @@ impl Scan<'_> {
         }
         let signature = (metadata.len(), modified);
         seen.insert(path.clone());
-        if self.fingerprints.get(&path) == Some(&signature) {
-            return;
+        // Keep the warning for a partially parsed file without reading it on every tick.
+        if let Some(cached) = self.fingerprints.get(&path) {
+            if cached.signature == signature {
+                if cached.partial {
+                    self.unreadable.insert(path);
+                }
+                return;
+            }
         }
         let result = fs::File::open(&path)
             .and_then(|file| self.read_log(BufReader::new(file.take(signature.0)), provider));
         match result {
-            Ok(false) => {
-                self.fingerprints.insert(path, signature);
+            Ok(partial) => {
+                if partial {
+                    self.unreadable.insert(path.clone());
+                }
+                self.fingerprints
+                    .insert(path, Fingerprint { signature, partial });
             }
-            Ok(true) | Err(_) => {
+            Err(_) => {
                 self.unreadable.insert(path);
             }
         }
@@ -383,6 +398,49 @@ mod tests {
         assert_eq!(second_entry.tokens.total(), 51);
         assert!(CodexLog::default().parse(&next).is_none());
         assert_eq!(CodexLog::default().parse(&first).unwrap().0, id);
+    }
+
+    #[test]
+    fn partial_session_keeps_its_warning_until_the_file_changes() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "ai-token-partial-{}-{nonce}.jsonl",
+            std::process::id()
+        ));
+        let mut scan = Scan {
+            ledger: &mut Ledger::default(),
+            fingerprints: &mut HashMap::new(),
+            unreadable: &mut BTreeSet::new(),
+            file_cutoff: 0,
+            oldest: 0,
+            today: i32::MAX,
+            changed: false,
+        };
+        let mut seen = BTreeSet::new();
+        fs::write(&path, b"{\"assistant\":\"usage\"\n").unwrap();
+        let first = fs::metadata(&path).unwrap();
+        scan.read_session(path.clone(), &first, Provider::Claude, &mut seen);
+        assert!(scan.fingerprints[&path].partial);
+        scan.unreadable.clear();
+        fs::write(&path, br#"{"type":"assistant","timestamp":"2026-12-21T04:00:00Z","message":{"id":"msg_1","model":"claude-sonnet-5-5","usage":{"input_tokens":12,"output_tokens":7}}}"#).unwrap();
+        // The old metadata must hit the cache even though the file contents have changed.
+        scan.read_session(path.clone(), &first, Provider::Claude, &mut seen);
+        assert!(scan.unreadable.contains(&path));
+        assert!(scan.ledger.entries.is_empty());
+        scan.unreadable.clear();
+        scan.read_session(
+            path.clone(),
+            &fs::metadata(&path).unwrap(),
+            Provider::Claude,
+            &mut seen,
+        );
+        fs::remove_file(&path).unwrap();
+        assert!(!scan.fingerprints[&path].partial);
+        assert!(scan.unreadable.is_empty());
+        assert_eq!(scan.ledger.entries.len(), 1);
     }
 
     #[test]

@@ -201,3 +201,9 @@ PLAN.md                 기능 계획
 macOS는 공통 조회 로직을 재사용하되 Mac에서 빌드·검증하고 Claude 전달 스크립트를 추가해야 한다.
 
 설정의 **문의 사항 → GitHub에 문의하기**에서 https://github.com/xinun/AI-token-monitoring/issues 로 오류나 문의를 남길 수 있다.
+
+## 화면 글꼴
+
+AI Token Sans는 [Pretendard Variable v1.3.9](https://github.com/orioncactus/pretendard/tree/v1.3.9)에서 화면에 필요한 문자만 추려 이름을 변경한 가변 글꼴이다. [SIL Open Font License 1.1](public/fonts/OFL.txt)에 따라 앱과 함께 배포하며, 포함되지 않은 문자는 운영체제의 기본 글꼴로 표시한다.
+
+대시보드 테마는 설정에서 **웜 화이트**와 **차콜** 중 선택합니다. 변경을 미리 보고 설정 저장을 누르면 다음 실행에도 유지됩니다.

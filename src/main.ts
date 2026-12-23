@@ -10,13 +10,23 @@ import { planComparison, usageSummary } from './usage-presentation.ts';
 import type { ProviderState, Settings, Snapshot, UpdateState, UsageReport } from './types.ts';
 
 const native = isTauri();
+const icons = {
+  settings: '<path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  refresh: '<path d="M20 10a8 8 0 1 0-1.6 7M20 4v6h-6"/>',
+  usage: '<path d="M5 19V9m7 10V4m7 15v-7"/>',
+};
+function icon(name: keyof typeof icons) {
+  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+}
+
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const serviceInfo: Record<string, { name: string; subtitle: string; mark: string }> = {
-  claude: { name: 'Claude', subtitle: 'Claude Code 구독', mark: '✳' },
-  codex: { name: 'Codex', subtitle: 'OpenAI 구독', mark: '◎' },
-  antigravity: { name: 'Antigravity', subtitle: 'Google 모델별 한도', mark: '△' },
-  grok: { name: 'Grok', subtitle: 'xAI 웹 구독', mark: '𝕏' },
+const serviceInfo: Record<string, { name: string; subtitle: string }> = {
+  claude: { name: 'Claude', subtitle: 'Claude Code 구독' },
+  codex: { name: 'Codex', subtitle: 'OpenAI 구독' },
+  antigravity: { name: 'Antigravity', subtitle: 'Google 모델별 한도' },
+  grok: { name: 'Grok', subtitle: 'xAI 웹 구독' },
 };
 let settingsOpen = false;
 let updatesOpen = false;
@@ -42,7 +52,7 @@ let detectionGeneration = 0;
 let notice = '';
 let snapshot: Snapshot = {
   providers: Object.keys(serviceInfo).map(id => ({ id, status: 'unavailable', message: '데스크톱 앱에서 계정을 연결해 주세요.', windows: [], fetchedAt: null, source: '' })),
-  settings: { codexEnabled: true, claudeEnabled: false, refreshMinutes: 5, miniEnabled: true, miniOnlyWhenRunning: false, miniProviders: ["codex"], miniLocked: true, miniX: null, miniY: null, updateCheckEnabled: true, launchAtLogin: false, usageRetentionDays: 0 }, refreshing: false, runningProviders: [],
+  settings: { charcoal: false, codexEnabled: true, claudeEnabled: false, refreshMinutes: 5, miniEnabled: true, miniOnlyWhenRunning: false, miniProviders: ["codex"], miniLocked: true, miniX: null, miniY: null, updateCheckEnabled: true, launchAtLogin: false, usageRetentionDays: 0 }, refreshing: false, runningProviders: [],
   claudePath: '', bridgeCommand: '',
   updates: { currentVersion: '', availableVersion: null, releaseNotes: null, status: 'idle', checking: false, checkedAt: null, message: '', downloadedBytes: 0, totalBytes: null },
 };
@@ -57,26 +67,35 @@ function preview(): Snapshot {
   ] };
 }
 
+const resetDateFormat = new Intl.DateTimeFormat('ko-KR', {
+  month: 'long', day: 'numeric', weekday: 'short', hour: 'numeric', minute: '2-digit',
+});
+
 function card(provider: ProviderState, now: number): string {
   const info = serviceInfo[provider.id];
   if (!info) return '';
   const fresh = isFresh(provider, now);
   const known = fresh ? provider.windows.map(w => remaining(w, now)).filter((p): p is number => p !== null) : [];
-  const status = known.length ? '연결됨' : provider.status === 'unsupported' ? '지원 준비 중' : provider.status === 'disabled' ? '연결 꺼짐' : '확인 필요';
+  const status = known.length ? '연결됨' : provider.status === 'disabled' ? '연결 꺼짐' : '확인 필요';
+  const logo = `<img src="/brands/${esc(provider.id)}.png" alt="" width="28" height="28">`;
+  if (provider.status === 'unsupported') return '';
   const bars = provider.windows.map((w, index) => {
     const value = remaining(w, now);
     const usable = fresh && value !== null;
     const tone = !usable ? 'unknown' : value <= 10 ? 'critical' : value <= 20 ? 'low' : 'normal';
     const label = tone === 'critical' ? '부족' : tone === 'low' ? '주의' : '잔여';
     const unknownClaudeValue = provider.id === 'claude' && w.usedPercent === null;
+    const resetTime = usable && w.resetsAt !== null && Number.isFinite(new Date(w.resetsAt * 1000).getTime())
+      ? resetDateFormat.format(w.resetsAt * 1000) : '';
     const key = esc(`${provider.id}:${index}:${w.label}`);
-    return `<div class="quota ${usable ? '' : 'stale'}" data-quota-key="${key}" data-tone="${tone}"><div class="quota-line"><span>${esc(w.label)}</span><span class="quota-value" title="잔여 한도">${usable ? `<b>${Math.round(value)}<small>%</small></b> <span>${label}</span>` : `<b>—</b> <span>${unknownClaudeValue ? '확인 불가' : '최신 값 없음'}</span>`}</span></div>
+    return `<div class="quota ${usable ? '' : 'stale'}" data-quota-key="${key}" data-tone="${tone}"><div class="quota-line"><span>${esc(w.label.replace(/^Codex · /, ''))}</span><span class="quota-value" title="잔여 한도">${usable ? `<b>${Math.round(value)}<small>%</small></b> <span>${label}</span>` : `<b>—</b> <span>${unknownClaudeValue ? '확인 불가' : '최신 값 없음'}</span>`}</span></div>
       <div class="bar" role="${usable ? 'progressbar' : 'presentation'}" ${usable ? `aria-label="${esc(info.name + ' ' + w.label)} 잔여 한도" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}" aria-valuetext="${Math.round(value)}% 잔여${tone === 'normal' ? '' : ' · ' + label}"` : ''}><i data-gauge-key="${key}" data-remaining="${usable ? value : ''}" style="transform:scaleX(${usable ? value / 100 : 0})"></i></div>
-      <div class="reset">${unknownClaudeValue ? 'Claude Code의 다음 갱신이 필요합니다.' : esc(resetLabel(w.resetsAt, now))}${!usable && value !== null ? ` · 마지막 기록 잔여 ${Math.round(value)}%` : ''}</div></div>`;
+      <div class="reset" title="${esc(resetTime)}">${unknownClaudeValue ? 'Claude Code의 다음 갱신이 필요합니다.' : resetTime && w.resetsAt! - now >= 86400 ? esc(resetTime) + ' 초기화' : esc(resetLabel(w.resetsAt, now))}${!usable && value !== null ? ` · 마지막 기록 잔여 ${Math.round(value)}%` : ''}</div>
+      </div>`;
   }).join('');
-  return `<article class="provider ${provider.id}" data-provider="${esc(provider.id)}"><div class="provider-heading"><span class="service-mark" aria-hidden="true"><img src="/brands/${provider.id}.png" alt="" width="28" height="28"></span><div><h2>${info.name}</h2><p>${info.subtitle}</p></div><span class="status ${known.length ? 'connected' : ''}"><i></i>${status}</span></div>
+  return `<article class="provider ${provider.id}" data-provider="${esc(provider.id)}"><div class="provider-heading"><span class="service-mark" aria-hidden="true">${logo}</span><h2>${info.name}</h2><span title="${esc(provider.source)}" class="status ${known.length ? 'connected' : ''}"><i></i>${known.length && provider.fetchedAt ? new Date(provider.fetchedAt * 1000).toLocaleTimeString('ko-KR', {hour:'numeric',minute:'2-digit'}) + ' 갱신' : status}</span></div>
     ${bars || `<div class="empty-quota"><span class="empty-value">—<small>잔여 한도</small></span><p>${esc(provider.message)}</p>${provider.id === 'claude' || provider.id === 'codex' ? '<button class="text-button connect" type="button">연결 설정 <span aria-hidden="true">↗</span></button>' : '<span class="pending-note">확인되지 않은 값은 표시하지 않아요</span>'}</div>`}
-    ${bars ? `<div class="provider-foot">${esc(provider.source)}<span>${provider.fetchedAt !== null ? new Date(provider.fetchedAt * 1000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) + ' 갱신' : ''}</span></div><p class="source-note">${esc(provider.message)}</p>` : ''}</article>`;
+    ${bars && !known.length ? `<p class="source-note">${esc(provider.message)}</p>` : ''}</article>`;
 }
 
 function updateDashboard(animate = true) {
@@ -89,9 +108,9 @@ function updateDashboard(animate = true) {
     animate && !document.hidden && !reducedMotion.matches);
   const connected = data.providers.filter(provider => isFresh(provider, now) && provider.windows.some(window => remaining(window, now) !== null)).length;
   const summary = app.querySelector('#connected-summary');
-  if (summary) summary.textContent = `${connected}개 서비스 ${demo ? '예시 연결' : '최신 한도 확인'}`;
+  if (summary) summary.textContent = `${connected}개 서비스 ${demo ? '예시 연결' : '연결됨'}`;
   const interval = app.querySelector('#refresh-interval');
-  if (interval) interval.textContent = `${data.settings.refreshMinutes}분 간격으로 갱신`;
+  if (interval) interval.textContent = `${data.settings.refreshMinutes}분마다 갱신`;
   const version = app.querySelector('#current-version');
   if (version) version.textContent = native ? data.updates.currentVersion ? `v${data.updates.currentVersion}` : '버전 확인 중…' : '브라우저 미리보기';
   const refresh = app.querySelector<HTMLButtonElement>('#refresh');
@@ -118,7 +137,7 @@ function readSettingsForm(): Settings | null {
   if (!element) return null;
   const form = new FormData(element);
   const mode = form.get('miniDisplayMode');
-  return { ...snapshot.settings, codexEnabled: form.has('codex'), claudeEnabled: form.has('claude'), refreshMinutes: Number(form.get('interval')), miniEnabled: mode === 'always' || mode === 'running', miniOnlyWhenRunning: mode === 'running', miniProviders: form.getAll('miniProvider').map(String), miniLocked: form.has('miniLocked'), updateCheckEnabled: form.has('updateCheckEnabled'), launchAtLogin: form.has('launchAtLogin'), usageRetentionDays: Number(form.get('usageRetentionDays')) };
+  return { ...snapshot.settings, charcoal: form.get('theme') === 'charcoal', codexEnabled: form.has('codex'), claudeEnabled: form.has('claude'), refreshMinutes: Number(form.get('interval')), miniEnabled: mode === 'always' || mode === 'running', miniOnlyWhenRunning: mode === 'running', miniProviders: form.getAll('miniProvider').map(String), miniLocked: form.has('miniLocked'), updateCheckEnabled: form.has('updateCheckEnabled'), launchAtLogin: form.has('launchAtLogin'), usageRetentionDays: Number(form.get('usageRetentionDays')) };
 }
 
 function detectionText(): string {
@@ -166,8 +185,8 @@ function updateDialog(update: UpdateState): string {
   const progress = downloadProgress(update);
   const installing = update.status === 'installing';
   const currentRelease = releases.find(release => release.version === update.currentVersion) ?? (!native ? releases[0] : undefined);
-  const heading = `<div class="dialog-heading"><h2 id="update-title">${showingReleaseHistory && currentRelease ? `v${esc(currentRelease.version)} 업데이트 내역` : '앱 업데이트'}</h2><button id="dismiss-updates" class="icon-button" aria-label="업데이트 창 닫기">×</button></div>
-    <div class="view-switch" aria-label="업데이트 메뉴"><button id="view-updater" class="secondary-button" aria-pressed="${!showingReleaseHistory}">업데이트 확인</button><button id="view-release-history" class="secondary-button" aria-pressed="${showingReleaseHistory}">업데이트 내역</button></div>`;
+  const heading = `<div class="dialog-heading"><h2 id="update-title">${showingReleaseHistory && currentRelease ? `v${esc(currentRelease.version)} 업데이트 내역` : '앱 업데이트'}</h2><button id="dismiss-updates" class="icon-button" aria-label="업데이트 창 닫기">${icon('close')}</button></div>
+    <div class="view-switch" aria-label="업데이트 메뉴"><button id="view-updater" class="secondary-button" aria-pressed="${!showingReleaseHistory}">새 버전</button><button id="view-release-history" class="secondary-button" aria-pressed="${showingReleaseHistory}">업데이트 내역</button></div>`;
   if (showingReleaseHistory) {
     const list = (notes: string[]) => `<ul>${notes.map(note => `<li>${esc(note)}</li>`).join('')}</ul>`;
     const previous = currentRelease ? releases.slice(releases.indexOf(currentRelease) + 1) : releases;
@@ -184,8 +203,8 @@ function updateDialog(update: UpdateState): string {
     ${update.status === 'downloading' ? `<progress class="update-progress" aria-label="업데이트 다운로드 진행률" max="100" ${progress === null ? '' : `value="${progress}"`}></progress>` : ''}
     ${update.checkedAt !== null ? `<p class="update-checked">마지막 확인 ${esc(new Date(update.checkedAt * 1000).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</p>` : ''}
     ${available ? `<section class="release-notes" aria-labelledby="release-notes-title"><h3 id="release-notes-title">변경 사항</h3><pre>${releaseNotesHtml(update.releaseNotes)}</pre></section>` : ''}
-    <div class="release-page-row"><button id="open-release" class="secondary-button" ${!native || busy ? 'disabled' : ''}>릴리즈 페이지 보기 <span aria-hidden="true">↗</span></button><span>브라우저에서 변경 사항과 설치 파일을 확인합니다.</span></div>
-    ${installVersion && available && !busy ? `<div class="install-confirm"><b>v${esc(installVersion)} 업데이트를 설치할까요?</b><p>아래 ‘승인하고 설치’를 누르면 파일을 내려받고 배포 서명을 확인한 뒤 앱을 종료합니다. 설치 후 앱이 다시 실행됩니다.</p><div class="dialog-actions"><button id="cancel-install" class="secondary-button">취소</button><button id="confirm-install" class="primary-button" ${!native ? 'disabled' : ''}>승인하고 설치</button></div></div>` : `<p class="settings-hint">새 버전 확인은 자동으로 진행합니다. 다운로드와 설치는 사용자가 승인한 뒤에만 시작됩니다.</p><div class="dialog-actions"><button id="check-updates" class="secondary-button" ${!native || busy ? 'disabled' : ''}>${update.checking ? '확인 중…' : '새 버전 확인'}</button>${available ? `<button id="install-update" class="primary-button" ${!native || busy ? 'disabled' : ''}>${installing ? '설치 중…' : update.status === 'downloading' ? '다운로드 중…' : '업데이트 설치'}</button>` : ''}</div>`}
+    <div class="release-page-row"><button id="open-release" class="secondary-button" ${!native || busy ? 'disabled' : ''}>GitHub 릴리스 보기 <span aria-hidden="true">↗</span></button><span>브라우저에서 변경 사항과 설치 파일을 확인합니다.</span></div>
+    ${installVersion && available && !busy ? `<div class="install-confirm"><b>v${esc(installVersion)} 업데이트를 설치할까요?</b><p>승인하면 설치 파일을 내려받아 서명을 검증하고 앱을 종료합니다. 설치 후 앱이 다시 실행됩니다.</p><div class="dialog-actions"><button id="cancel-install" class="secondary-button">취소</button><button id="confirm-install" class="primary-button" ${!native ? 'disabled' : ''}>승인하고 설치</button></div></div>` : `<p class="settings-hint">다운로드와 설치는 승인한 뒤에만 시작됩니다.</p><div class="dialog-actions"><button id="check-updates" class="secondary-button" ${!native || busy ? 'disabled' : ''}>${update.checking ? '확인 중…' : '새 버전 확인'}</button>${available ? `<button id="install-update" class="primary-button" ${!native || busy ? 'disabled' : ''}>${installing ? '설치 중…' : update.status === 'downloading' ? '다운로드 중…' : '업데이트 설치'}</button>` : ''}</div>`}
     </dialog><div class="scrim"></div>`;
 }
 
@@ -202,24 +221,24 @@ function comparisonText(): string {
     if (!result.difference) return [`${name} 요금제 월 정액과 같은 금액`];
     return [`${name} 요금제 월 정액이 ${money(Math.abs(result.difference))} ${result.difference > 0 ? '더 높음' : '더 낮음'}`];
   });
-  return [`현재 구독료와 추가 사용료 합계 ${money(current + extra)}`, ...candidates].join(' · ');
+  return [`현재 월 비용 ${money(current + extra)}`, ...candidates].join(' · ');
 }
 
 function usageDialog(): string {
   const enabled = snapshot.settings.usageRetentionDays > 0;
   const fields = { current: '현재 월 구독료', extra: '최근 30일 추가 사용료', lower: '하위 요금제 월 정액', higher: '상위 요금제 월 정액' };
   return `<dialog id="usage-dialog" open aria-modal="true" aria-labelledby="usage-title">
-    <div class="dialog-heading"><h2 id="usage-title">사용량과 비용</h2><button id="dismiss-usage" class="icon-button" aria-label="사용량 닫기">×</button></div>
+    <div class="dialog-heading"><h2 id="usage-title">사용량과 비용</h2><button id="dismiss-usage" class="icon-button" aria-label="사용량 닫기">${icon('close')}</button></div>
     ${enabled ? `<div class="usage-toolbar"><div class="view-switch" aria-label="조회 기간">
       ${[7, 30].map(days => `<button id="usage-days-${days}" class="secondary-button" data-usage-days="${days}" aria-pressed="${usageDays === days}">최근 ${days}일</button>`).join('')}
-      </div><button id="refresh-usage" class="secondary-button" ${usageLoading ? 'disabled' : ''}>${usageLoading ? '집계 중…' : '집계 다시 읽기'}</button></div>
+      </div><button id="refresh-usage" class="secondary-button" ${usageLoading ? 'disabled' : ''}>${usageLoading ? '집계 중…' : '새로고침'}</button></div>
       ${usageError ? `<p class="usage-warning" role="status">${esc(usageError)}</p>` : ''}
       ${usageReport ? usageSummary(usageReport, usageDays) : usageLoading ? '<p class="settings-hint" role="status">세션의 토큰 기록을 확인하고 있습니다.</p>' : ''}
-      <details id="agent-coverage"><summary>에이전트 집계 범위</summary><p>이 PC에 기록된 Codex·Claude Code 서브에이전트 작업은 집계에 포함될 수 있습니다. 개인용 Dot과 Meta Muse의 자체 사용량은 미연동입니다. Dot이 위임한 Codex 작업은 이 PC의 세션 기록이 있을 때 Codex에 포함됩니다.</p></details>`
-      : '<p class="settings-hint">사용량 보관을 켜면 이 PC의 Codex·Claude Code 세션에서 토큰과 참고 비용을 집계합니다.</p>'}
-    <section class="plan-comparison" aria-labelledby="comparison-title"><h3 id="comparison-title">요금제 비용 비교 <small>원</small></h3>
+      <details id="agent-coverage"><summary>집계 범위와 환산 기준</summary><p>이 PC에서 읽은 세션만 포함합니다. Codex는 짧은 컨텍스트, Claude는 5분 캐시 쓰기 단가를 적용합니다.</p><p>이 PC에 기록된 Codex·Claude Code 서브에이전트 작업은 집계에 포함될 수 있습니다. 개인용 Dot과 Meta Muse의 자체 사용량은 미연동입니다. Dot이 위임한 Codex 작업은 이 PC의 세션 기록이 있을 때 Codex에 포함됩니다.</p></details>`
+      : '<p class="settings-hint">사용량 기록이 꺼져 있습니다. 보관 기간을 설정하면 이 PC의 세션에서 토큰과 API 환산액을 집계합니다.</p>'}
+    <section class="plan-comparison" aria-labelledby="comparison-title"><h3 id="comparison-title">월 비용 비교 <small>원</small></h3>
       <div class="comparison-inputs">${Object.entries(fields).map(([key, label]) => `<label>${label}<input id="plan-${key}" data-plan-price="${key}" type="number" inputmode="numeric" min="0" step="1" value="${esc(comparison[key as keyof typeof comparison])}"></label>`).join('')}</div>
-      <p id="comparison-result" role="status">${esc(comparisonText())}</p><p class="settings-hint">비교 요금제의 추가 사용료는 예상치에 포함되지 않습니다. 변경 전에 제공 한도와 필요한 기능을 확인하세요.</p>
+      <p id="comparison-result" role="status">${esc(comparisonText())}</p><p class="settings-hint">비교할 요금제는 추가 사용료를 제외한 월 정액 기준입니다.</p>
     </section>
     <div class="dialog-actions"><button id="open-usage-settings" class="${enabled ? 'secondary-button' : 'primary-button'}">보관 기간 설정</button></div>
     </dialog><div class="scrim"></div>`;
@@ -241,32 +260,38 @@ function render() {
   if (settingsOpen && settingsDraft) data.settings = settingsDraft;
   const now = Math.floor(Date.now() / 1000);
   const connected = data.providers.filter(p => isFresh(p, now) && p.windows.some(w => remaining(w, now) !== null)).length;
-  app.innerHTML = `<main><div class="dashboard-content" ${settingsOpen || updatesOpen || usageOpen ? 'inert' : ''}><header><div class="brand"><span class="app-mark" aria-hidden="true"><img src="/app-icon.svg" alt="" width="35" height="35"></span><span>AI Token<small>QUOTA MONITOR</small></span></div><div class="header-actions"><button id="updates" class="icon-button update-bell" aria-label="${hasUpdate(data.updates) ? '새 버전 있음 · 앱 업데이트' : '앱 업데이트'}" aria-expanded="${updatesOpen}" aria-haspopup="dialog" title="앱 업데이트"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg>${hasUpdate(data.updates) ? '<span class="update-badge" aria-hidden="true"></span>' : ''}</button><button id="settings" class="icon-button" aria-label="연결 설정" aria-expanded="${settingsOpen}" aria-haspopup="dialog" title="연결 설정">⚙</button>${native ? '<button id="close" class="icon-button" aria-label="창 닫기, 트레이에서 계속 실행" title="트레이로 돌아가기">×</button>' : ''}</div></header>
-    <section class="intro"><div><p class="eyebrow">YOUR AI, AT A GLANCE</p><h1>남은 한도, 한눈에.</h1><p class="intro-copy">다음 작업 전에, AI의 여유를 확인하세요.</p></div><button id="refresh" class="refresh-button" ${snapshot.refreshing || !native ? 'disabled' : ''}><span aria-hidden="true">↻</span><span class="refresh-label">${snapshot.refreshing ? '확인 중…' : '새로고침'}</span></button></section>
+  const root = document.documentElement;
+  root.dataset.theme = data.settings.charcoal ? 'charcoal' : 'warm';
+  app.innerHTML = `<main><div class="dashboard-content" ${settingsOpen || updatesOpen || usageOpen ? 'inert' : ''}><header><div class="brand"><span class="app-mark" aria-hidden="true"><img src="/app-icon.svg" alt="" width="35" height="35"></span><span>AI Token</span></div><div class="header-actions"><button id="updates" class="icon-button update-bell" aria-label="${hasUpdate(data.updates) ? '새 버전 있음 · 앱 업데이트' : '앱 업데이트'}" aria-expanded="${updatesOpen}" aria-haspopup="dialog" title="앱 업데이트"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg>${hasUpdate(data.updates) ? '<span class="update-badge" aria-hidden="true"></span>' : ''}</button><button id="settings" class="icon-button" aria-label="설정" aria-expanded="${settingsOpen}" aria-haspopup="dialog" title="설정">${icon('settings')}</button>${native ? `<button id="close" class="icon-button" aria-label="창 닫기, 트레이에서 계속 실행" title="트레이로 돌아가기">${icon('close')}</button>` : ''}</div></header>
+    <section class="intro"><div><h1>남은 한도</h1>
+      <div class="overview"><span id="connected-summary">${connected}개 서비스 ${demo ? '예시 연결' : '연결됨'}</span><span id="refresh-interval">${data.settings.refreshMinutes}분마다 갱신</span></div></div>
+      <div class="overview-actions"><button id="refresh" class="refresh-button" ${snapshot.refreshing || !native ? 'disabled' : ''}>${icon('refresh')}<span class="refresh-label">${snapshot.refreshing ? '확인 중…' : '새로고침'}</span></button>
+      <button id="open-usage" class="primary-button" aria-haspopup="dialog">${icon('usage')}사용량과 비용</button></div></section>
     ${!native ? `<div class="preview-banner"><span>${demo ? '화면 미리보기 · 실제 계정 사용량이 아닙니다.' : '브라우저 미리보기 · 계정 조회는 데스크톱 앱에서 실행됩니다.'}</span><button id="demo">${demo ? '예시 끄기' : '예시 보기'}</button></div>` : ''}
-    <div class="overview"><span><i class="live-dot"></i><span id="connected-summary">${connected}개 서비스 ${demo ? '예시 연결' : '최신 한도 확인'}</span></span><div class="overview-actions"><span id="refresh-interval">${data.settings.refreshMinutes}분 간격으로 갱신</span><button id="open-usage" class="secondary-button" aria-haspopup="dialog">사용량과 비용</button></div></div>
     <section class="providers" aria-label="서비스별 남은 한도">${data.providers.map(p => card(p, now)).join('')}</section>
     <div class="notice" role="status" aria-live="polite">${esc(notice)}</div>
-    <footer><span>◌ 한도 확인에는 AI 토큰을 사용하지 않아요.</span><span id="current-version">${native ? data.updates.currentVersion ? `v${esc(data.updates.currentVersion)}` : '버전 확인 중…' : '브라우저 미리보기'}</span></footer></div>
-    ${settingsOpen ? `<dialog id="settings-dialog" open aria-modal="true" aria-labelledby="settings-title"><div class="dialog-heading"><div><p class="eyebrow">CONNECTIONS</p><h2 id="settings-title">연결 설정</h2></div><button id="dismiss" class="icon-button" aria-label="설정 닫기">×</button></div><form id="settings-form"><label class="toggle-row"><span><b>Codex</b><small>설치된 Codex CLI의 로그인 계정으로 조회</small></span><input id="setting-codex" type="checkbox" name="codex" ${data.settings.codexEnabled ? 'checked' : ''}></label><label class="toggle-row"><span><b>Claude Code</b><small>상태줄에서 전달한 한도 데이터 읽기</small></span><input id="setting-claude" type="checkbox" name="claude" ${data.settings.claudeEnabled ? 'checked' : ''}></label><label class="interval-row">자동 조회 간격<select id="setting-interval" name="interval">${[5,10,15].map(m => `<option value="${m}" ${m === data.settings.refreshMinutes ? 'selected' : ''}>${m}분</option>`).join('')}</select></label>
-    <label class="toggle-row"><span><b>새 버전 자동 확인</b><small>앱 시작 시와 6시간 간격으로 확인합니다.<br>설치는 직접 선택할 때만 진행합니다.</small></span><input id="setting-update-check" type="checkbox" name="updateCheckEnabled" ${data.settings.updateCheckEnabled ? 'checked' : ''}></label>
-    <label class="toggle-row"><span><b>Windows 로그인 시 자동 실행</b><small>대시보드 없이 트레이와 백그라운드로 시작합니다.<br>기본값은 꺼짐이며 Windows 시작 앱에서 차단한 경우 OS 설정이 우선합니다.</small></span><input id="setting-launch-at-login" type="checkbox" name="launchAtLogin" ${data.settings.launchAtLogin ? 'checked' : ''}></label>
-    <fieldset class="mini-settings"><legend>사용량 기록</legend>
+    <footer><span>한도 조회에는 토큰이 소모되지 않습니다.</span><span id="current-version">${native ? data.updates.currentVersion ? `v${esc(data.updates.currentVersion)}` : '버전 확인 중…' : '브라우저 미리보기'}</span></footer></div>
+    ${settingsOpen ? `<dialog id="settings-dialog" open aria-modal="true" aria-labelledby="settings-title"><div class="dialog-heading"><div><h2 id="settings-title">설정</h2></div><button id="dismiss" class="icon-button" aria-label="설정 닫기">${icon('close')}</button></div><form id="settings-form">
+    <label class="interval-row">화면 테마<select id="theme" name="theme"><option value="warm">웜 화이트</option><option value="charcoal" ${data.settings.charcoal ? 'selected' : ''}>차콜</option></select></label>
+    <label class="toggle-row"><span><b>Codex</b><small>Codex CLI에 로그인한 계정으로 조회</small></span><input id="setting-codex" type="checkbox" name="codex" ${data.settings.codexEnabled ? 'checked' : ''}></label><label class="toggle-row"><span><b>Claude Code</b><small>상태줄에서 전달한 한도 데이터 읽기</small></span><input id="setting-claude" type="checkbox" name="claude" ${data.settings.claudeEnabled ? 'checked' : ''}></label><label class="interval-row">자동 조회 간격<select id="setting-interval" name="interval">${[5,10,15].map(m => `<option value="${m}" ${m === data.settings.refreshMinutes ? 'selected' : ''}>${m}분</option>`).join('')}</select></label>
+    <label class="toggle-row"><span><b>새 버전 자동 확인</b><small>앱 시작 시와 이후 6시간마다 확인합니다. 설치 전에는 승인을 요청합니다.</small></span><input id="setting-update-check" type="checkbox" name="updateCheckEnabled" ${data.settings.updateCheckEnabled ? 'checked' : ''}></label>
+    <label class="toggle-row"><span><b>Windows 로그인 시 자동 실행</b><small>트레이에서 시작합니다. Windows에서 시작 앱을 차단하면 실행되지 않습니다.</small></span><input id="setting-launch-at-login" type="checkbox" name="launchAtLogin" ${data.settings.launchAtLogin ? 'checked' : ''}></label>
+    <fieldset class="mini-settings" id="retention"><legend>사용량 기록</legend>
     <div class="retention-row"><label for="usage-retention-days">보관 일수</label><input id="usage-retention-days" name="usageRetentionDays" type="number" inputmode="numeric" min="0" max="365" step="1" required value="${data.settings.usageRetentionDays}" aria-describedby="usage-retention-help">
     ${[0, 7, 30].map(days => `<button type="button" class="secondary-button" data-retention-days="${days}">${days ? `${days}일` : '저장 안 함'}</button>`).join('')}</div>
-    <p class="settings-hint" id="usage-retention-help">0은 저장 안 함입니다. 기록을 끄거나 기간을 줄이면 해당 앱 집계가 삭제됩니다. 연결된 Codex·Claude Code의 로컬 세션에서 보관 기간 내 날짜·모델·토큰 수를 수집하며, 대화 내용은 집계 파일에 저장하지 않습니다.</p></fieldset>
+    <p class="settings-hint" id="usage-retention-help">이 PC에서 날짜, 모델, 토큰 수만 집계합니다. 대화 내용은 저장하지 않습니다. 기간을 줄이면 오래된 기록이 삭제되고, 0일로 저장하면 앱의 집계 기록이 모두 삭제됩니다.</p></fieldset>
     <fieldset class="mini-settings"><legend>작업표시줄 미니바</legend>
     <label class="interval-row"><span>미니바 표시 방식</span><select id="setting-mini-mode" name="miniDisplayMode"><option value="always" ${data.settings.miniEnabled && !data.settings.miniOnlyWhenRunning ? 'selected' : ''}>항상 표시</option><option value="running" ${data.settings.miniEnabled && data.settings.miniOnlyWhenRunning ? 'selected' : ''}>AI 앱 실행 시 자동 표시</option><option value="hidden" ${!data.settings.miniEnabled ? 'selected' : ''}>숨김</option></select></label>
-    <p class="settings-hint">자동 표시를 선택하고 저장하면 아래에서 선택한 Codex·Claude가 실행 중일 때 작은 미니바만 나타납니다. AI Token은 백그라운드에서 실행 중이어야 하며, Windows 로그인 시 자동 실행도 함께 설정할 수 있습니다.</p>
+    <p class="settings-hint">자동 표시를 선택하면 AI Token 실행 중에 아래에서 선택한 Codex나 Claude가 켜질 때 미니바가 나타납니다.</p>
     <div class="detection-row"><span id="detection-status" role="status" aria-live="polite">${esc(detectionText())}</span><button id="check-running-apps" type="button" class="secondary-button" ${!native || detectionChecking || saving ? 'disabled' : ''}>${detectionChecking ? '확인 중…' : '감지 확인'}</button></div>
-    <p class="settings-hint">실행 여부를 약 10초 간격으로 확인하며 실제 토큰 사용 순간을 감지하지는 않습니다. 브라우저·WSL·일부 Node.js 실행 방식은 지원하지 않습니다. ‘감지 확인’은 계정 조회 없이 앱 실행 여부만 검사합니다.</p>
+    <p class="settings-hint">앱 실행 여부를 약 10초마다 확인합니다. 브라우저, WSL, 일부 Node.js 환경은 감지할 수 없습니다.</p>
     <div class="mini-choices">${Object.entries(serviceInfo).map(([id,info]) => `<label><input type="checkbox" name="miniProvider" value="${id}" ${data.settings.miniProviders.includes(id) ? 'checked' : ''}><img src="/brands/${id}.png" alt="" width="20" height="20">${info.name}</label>`).join('')}</div>
     <label class="toggle-row"><span><b>위치 잠금</b><small>잠금을 풀고 미니바 왼쪽 손잡이를 끌어 이동</small></span><input type="checkbox" name="miniLocked" ${data.settings.miniLocked ? 'checked' : ''}></label>
-    <p class="settings-hint">클릭: 상세 창 · 우클릭: 위치 잠금/초기화/숨기기. 단기·주간 잔여 한도를 별도로 표시합니다. 현재 미니바는 Windows에서 제공됩니다.</p></fieldset>
-    <details id="claude-setup"><summary>Claude Code 연결 방법</summary><p>아래는 <b>이 PC용으로 자동 생성된 명령</b>입니다. 사용자 이름이나 경로를 직접 바꿀 필요가 없습니다. Claude Code 사용자 설정의 <code>statusLine.command</code>에 연결하세요. 기존 상태줄 설정이 있으면 덮어쓰지 말고 함께 실행하도록 구성하세요.</p><textarea readonly aria-label="이 PC용 Claude 상태줄 연결 명령">${esc(data.bridgeCommand || '데스크톱 앱에서 연결 명령을 확인할 수 있습니다.')}</textarea><div class="bridge-actions"><button type="button" id="copy-bridge" class="secondary-button" ${!native ? 'disabled' : ''}>이 PC용 명령 복사</button><button type="button" id="copy-bridge-json" class="secondary-button" ${!native ? 'disabled' : ''}>설정 JSON 복사</button><span id="copy-feedback" role="status"></span></div><p>다른 PC에서는 그 PC의 AI Token에서 명령을 복사하세요. 기존 JSON 설정에는 <code>statusLine</code> 항목만 병합하세요.</p><p>한 번 작업하면 Claude Code 상태줄이 최신 한도를 전달합니다. 인증 정보는 읽지 않습니다.</p><p class="path">${esc(data.claudePath)}</p></details>
+    <p class="settings-hint">클릭하면 대시보드가 열립니다. 우클릭하면 위치 잠금, 초기화, 숨기기를 선택할 수 있습니다.</p></fieldset>
+    <details id="claude-setup"><summary>Claude Code 연결 방법</summary><p>아래는 <b>이 PC용으로 자동 생성된 명령</b>입니다. 사용자 이름이나 경로를 직접 바꿀 필요가 없습니다. Claude Code 사용자 설정의 <code>statusLine.command</code>에 연결하세요. 기존 상태줄 설정이 있으면 덮어쓰지 말고 함께 실행하도록 구성하세요.</p><textarea readonly aria-label="이 PC용 Claude 상태줄 연결 명령">${esc(data.bridgeCommand || '데스크톱 앱에서 연결 명령을 확인할 수 있습니다.')}</textarea><div class="bridge-actions"><button type="button" id="copy-bridge" class="secondary-button" ${!native ? 'disabled' : ''}>이 PC용 명령 복사</button><button type="button" id="copy-bridge-json" class="secondary-button" ${!native ? 'disabled' : ''}>설정 JSON 복사</button><span id="copy-feedback" role="status"></span></div><p>다른 PC에서는 그 PC의 AI Token에서 명령을 복사하세요. 기존 JSON 설정에는 <code>statusLine</code> 항목만 병합하세요.</p><p>Claude Code를 사용하면 상태줄에서 최신 한도를 전달합니다. 인증 정보는 읽지 않습니다.</p><p class="path">${esc(data.claudePath)}</p></details>
     <p class="settings-hint">Claude는 요금제에 따라 5시간 한도가 없을 수 있으며 전달된 항목만 표시합니다. Fable 전용 주간 한도는 현재 미연동입니다. Antigravity·Grok는 조회 경로를 검증 중입니다.</p>
     <section class="support-section" aria-labelledby="support-title"><h3 id="support-title">문의 사항</h3><p>오류 제보와 문의는 GitHub Issues에 남겨 주세요.</p><a id="support-link" class="text-button" href="https://github.com/xinun/AI-token-monitoring/issues" target="_blank" rel="noopener noreferrer">GitHub에 문의하기 <span aria-hidden="true">↗</span></a><p class="support-url">github.com/xinun/AI-token-monitoring/issues</p><span id="support-feedback" role="status" aria-live="polite"></span></section>
-    <p class="notice" role="status">${esc(notice)}</p><div class="dialog-actions"><button id="cancel" type="button" class="secondary-button">취소</button><button id="save-settings" type="submit" class="primary-button" ${!native || saving ? 'disabled' : ''}>${saving ? '저장 중…' : '설정 저장'}</button></div></form></dialog><div class="scrim"></div>` : ''}
+    <div class="dialog-actions"><p class="notice" role="status">${esc(notice)}</p><button id="cancel" type="button" class="secondary-button">취소</button><button id="save-settings" type="submit" class="primary-button" ${!native || saving ? 'disabled' : ''}>${saving ? '저장 중…' : '설정 저장'}</button></div></form></dialog><div class="scrim"></div>` : ''}
     ${updatesOpen ? updateDialog(data.updates) : ''}
     ${usageOpen ? usageDialog() : ''}
   </main>`;
@@ -279,7 +304,8 @@ function render() {
   document.querySelector('#dismiss-usage')?.addEventListener('click', dismissUsage);
   document.querySelector('#open-usage-settings')?.addEventListener('click', () => {
     openSettings();
-    document.querySelector<HTMLInputElement>('#usage-retention-days')?.focus();
+    document.querySelector('#retention')?.scrollIntoView({ block: 'center' });
+    document.querySelector<HTMLInputElement>('#usage-retention-days')?.focus({ preventScroll: true });
   });
   document.querySelector('#refresh-usage')?.addEventListener('click', () => void loadUsage());
   document.querySelectorAll<HTMLButtonElement>('[data-usage-days]').forEach(button => button.addEventListener('click', () => {
@@ -312,9 +338,11 @@ function render() {
     const feedback = document.querySelector<HTMLElement>('#support-feedback');
     if (feedback) feedback.textContent = '';
     void invoke('open_support_page').catch(error => {
-      if (feedback?.isConnected) feedback.textContent = typeof error === 'string' ? error : 'GitHub 문의 페이지를 열지 못했습니다. 아래 주소를 브라우저에서 열어 주세요.';
+      if (feedback?.isConnected) feedback.textContent = typeof error === 'string' ? error : 'GitHub 문의 페이지를 열지 못했습니다. 표시된 주소를 브라우저에서 열어 주세요.';
     });
   });
+  const theme = document.querySelector<HTMLSelectElement>('#theme');
+  theme?.addEventListener('change', () => { root.dataset.theme = theme.value; });
   document.querySelector('#settings-form')?.addEventListener('change', updateDetectionStatus);
   document.querySelector('#demo')?.addEventListener('click', () => { demo = !demo; render(); });
   document.querySelector('#close')?.addEventListener('click', () => void getCurrentWindow().close());

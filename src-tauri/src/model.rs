@@ -48,6 +48,7 @@ impl ProviderState {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub charcoal: bool,
     pub codex_enabled: bool,
     pub claude_enabled: bool,
     pub refresh_minutes: u64,
@@ -63,7 +64,7 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    fn default() -> Self { Self { codex_enabled: true, claude_enabled: false, refresh_minutes: 5, mini_enabled: true, mini_only_when_running: false, mini_providers: vec!["codex".into()], mini_locked: true, mini_x: None, mini_y: None, update_check_enabled: true, launch_at_login: false, usage_retention_days: 0 } }
+    fn default() -> Self { Self { charcoal: false, codex_enabled: true, claude_enabled: false, refresh_minutes: 5, mini_enabled: true, mini_only_when_running: false, mini_providers: vec!["codex".into()], mini_locked: true, mini_x: None, mini_y: None, update_check_enabled: true, launch_at_login: false, usage_retention_days: 0 } }
 }
 
 impl Settings {
@@ -196,4 +197,13 @@ mod mini_tests {
         settings.mini_providers.push("codex".into());
         assert!(settings.validate().is_ok());
     }
+}
+
+#[test]
+fn dashboard_theme_survives_save_and_defaults_to_warm_white() {
+    let mut settings: Settings = serde_json::from_str(r#"{"claudeEnabled":true}"#).unwrap();
+    assert!(!settings.charcoal && settings.claude_enabled);
+    settings.charcoal = true;
+    let saved = serde_json::to_vec(&settings).unwrap();
+    assert!(serde_json::from_slice::<Settings>(&saved).unwrap().charcoal);
 }

@@ -381,7 +381,7 @@ async fn save_settings(app: tauri::AppHandle, state: tauri::State<'_, Shared>, s
         result?;
         let mut snapshot = state.snapshot.lock().unwrap();
         refresh_connections = snapshot.settings.codex_enabled != settings.codex_enabled || snapshot.settings.claude_enabled != settings.claude_enabled;
-        update_retention = snapshot.settings.usage_retention_days != settings.usage_retention_days;
+        update_retention = settings.usage_retention_days == 0 || snapshot.settings.usage_retention_days != settings.usage_retention_days;
         snapshot.settings = settings;
     }
     refresh_running_providers(state.inner());
@@ -448,8 +448,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![get_snapshot, refresh_now, save_settings, check_for_updates, open_release_page, open_support_page, install_update, take_update_request, check_running_apps, get_usage_report, has_new_release_notes, mark_release_notes_seen])
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let mut settings: Settings = std::fs::read(data_dir.join("settings.json")).ok()
-                .and_then(|b| serde_json::from_slice::<Settings>(&b).ok()).filter(|s| s.validate().is_ok()).unwrap_or_default();
+            let saved_settings = std::fs::read(data_dir.join("settings.json")).ok()
+                .and_then(|b| serde_json::from_slice::<Settings>(&b).ok()).filter(|s| s.validate().is_ok());
+            let usage = UsageCollector::at_startup(saved_settings.is_some());
+            let mut settings = saved_settings.unwrap_or_default();
             if let Ok(entry) = startup::registration() { settings.launch_at_login = entry.is_some(); }
             let running_providers = if settings.mini_enabled && settings.mini_only_when_running { presence::read_running().unwrap_or_default() } else { vec![] };
             // Embed the bridge so moving the EXE never depends on a developer checkout.
@@ -476,7 +478,7 @@ pub fn run() {
                 }), gate: tokio::sync::Mutex::new(()), data_dir, last_attempt: AtomicU64::new(0), failures: AtomicU64::new(0), mini: crate::minibar::MiniBar::new(app.handle().clone()),
                 update_gate: tokio::sync::Mutex::new(()), pending_update: Mutex::new(None), last_update_attempt: AtomicU64::new(0),
                 settings_gate: Mutex::new(()), updates_requested: AtomicBool::new(false),
-                usage: Mutex::new(UsageCollector::default()),
+                usage: Mutex::new(usage),
             });
             app.manage(state.clone());
             {

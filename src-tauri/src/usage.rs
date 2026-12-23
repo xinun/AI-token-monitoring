@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 #[path = "usage_logs.rs"]
@@ -70,12 +70,13 @@ struct Ledger {
 #[derive(Default)]
 pub struct UsageCollector {
     ledger: Option<Ledger>,
-    fingerprints: HashMap<PathBuf, (u64, SystemTime)>,
+    fingerprints: HashMap<PathBuf, logs::Fingerprint>,
     unreadable_files: BTreeSet<PathBuf>,
     last_scan: Option<Instant>,
     scope: Option<(u16, bool, bool)>,
     dirty: bool,
     disabled_clean: bool,
+    preserve_history: bool,
     last_pruned_day: Option<i32>,
 }
 
@@ -132,6 +133,13 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
 }
 
 impl UsageCollector {
+    pub fn at_startup(settings_loaded: bool) -> Self {
+        Self {
+            preserve_history: !settings_loaded,
+            ..Self::default()
+        }
+    }
+
     pub fn update(
         &mut self,
         dir: &Path,
@@ -157,8 +165,13 @@ impl UsageCollector {
         }
         let today = day(now as i64);
         let days = settings.usage_retention_days;
+        // A default zero after a settings read failure is not consent to delete history.
+        // Skip is the explicit settings-save path. Periodic ticks may retry a failed cleanup.
+        if days != 0 || matches!(mode, ScanMode::Skip) {
+            self.preserve_history = false;
+        }
         if days == 0 {
-            if !self.disabled_clean {
+            if !self.disabled_clean && !self.preserve_history {
                 remove_if_present(&pending)?;
                 remove_if_present(&path)?;
                 self.disabled_clean = true;
@@ -429,8 +442,32 @@ mod tests {
     }
 
     #[test]
+    fn fallback_settings_preserve_history_until_an_explicit_save() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("ai-token-fallback-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("usage-history.json");
+        fs::write(&path, b"existing history").unwrap();
+        let mut collector = UsageCollector::at_startup(false);
+        let settings = Settings::default();
+        for mode in [ScanMode::Periodic, ScanMode::Refresh] {
+            collector.update(&dir, &settings, &[], 0, mode).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"existing history");
+        }
+        collector
+            .update(&dir, &settings, &[], 0, ScanMode::Skip)
+            .unwrap();
+        assert!(!path.exists());
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn shortening_retention_replaces_the_ledger_and_disabling_removes_it() {
-        let nonce = SystemTime::now()
+        let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();

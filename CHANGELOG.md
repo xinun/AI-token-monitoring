@@ -1,5 +1,19 @@
 # 변경 사항 / Changelog
 
+## 0.4.1
+
+### 한국어
+
+- 기본 테마를 웜 화이트로 변경했습니다. 설정에서 차콜을 미리 보고 저장할 수 있습니다.
+- 남은 한도와 초기화 시간을 한 줄씩 정렬하고, 설정과 업데이트 창의 주요 버튼을 고정했습니다.
+- 일부만 읽힌 세션 파일을 반복해서 읽지 않도록 개선하고, 시작할 때 설정을 불러오지 못해도 기존 집계 기록을 보호합니다.
+
+### English
+
+- Warm White is now the default theme. Preview and save Charcoal in Settings.
+- Scan remaining quotas and reset times in aligned rows. Settings and update actions stay visible while scrolling.
+- Avoid rescanning unchanged, partially parsed session files and preserve usage history if settings cannot be loaded at startup.
+
 ## 0.4.0
 
 ### 한국어
